@@ -367,14 +367,26 @@ export async function processEvents(response, isInitialSync) {
             }));
         }
         if (e.type === 'm.receipt') {
-          await handleReadReceiptEvent(e, roomId);
+          await handleReadReceiptEvent(e, roomId, roomEvents);
         }
       }
     }
   }
 }
 
-async function handleReadReceiptEvent(event, roomId) {
+/**
+ * Records the read receipts of a room and, for the current user's own
+ * receipt, closes the stale popups and tells whether the room is fully read.
+ * A sync without `since` carries the last receipt of every member of every
+ * room: the event a receipt points at is looked up for the user's own
+ * receipts only (see getOwnReadEvent), never for the other members'.
+ *
+ * @param {object} event the room's `m.receipt` ephemeral event
+ * @param {string} roomId Matrix room id
+ * @param {Array<object>} [timelineEvents] the room's timeline in the same sync response
+ * @returns {Promise<void>} resolved once the receipts are recorded
+ */
+async function handleReadReceiptEvent(event, roomId, timelineEvents) {
   const dbSettings = chatConstants.DB_SETTINGS;
   const receiptsStore = dbSettings.DB_STORES.READ_RECEIPTS;
   if (!event.content) {
@@ -390,6 +402,11 @@ async function handleReadReceiptEvent(event, roomId) {
 
   let updated = false;
 
+  // the events of the user's own receipts, loaded on the first of them
+  const ownReadEventsKey = `ownReadEvents::${roomId}`;
+  let ownReadEvents = null;
+  let ownReadEventsUpdated = false;
+
   for (const eventId in event.content) {
     const receipt = event.content[eventId]?.['m.read'];
     if (!receipt) {
@@ -399,15 +416,28 @@ async function handleReadReceiptEvent(event, roomId) {
     // any event type: "mark as read" anchors on the room's newest event, which
     // may be a reaction or a state event; the read indicators then sit on the
     // last message, older than the receipt (loadReadReceiptsForMessage)
-    const exists = await getEvent(roomId, eventId);
-    if (!exists) {
-      continue;
-    }
-
     for (const userId in receipt) {
       const readData = receipt[userId];
       if (!readData) {
         continue;
+      }
+
+      let readEventTimestamp = 0;
+      if (userId === matrixUserId) {
+        ownReadEvents = ownReadEvents || await dbStorage.getValue(dbSettings, receiptsStore, ownReadEventsKey) || {};
+        // the server keeps one receipt of a user per thread, and so does this map
+        const thread = readData.thread_id || '';
+        const known = ownReadEvents[thread];
+        const readEvent = await getOwnReadEvent(roomId, eventId, timelineEvents, known);
+        if (readEvent.recorded && (known?.eventId !== eventId || known.ts !== readEvent.ts)) {
+          ownReadEvents[thread] = {eventId, ts: readEvent.ts};
+          ownReadEventsUpdated = true;
+        }
+        // an own receipt whose event cannot be read is ignored
+        if (readEvent.ts === null) {
+          continue;
+        }
+        readEventTimestamp = readEvent.ts;
       }
 
       // Only update if eventId is newer
@@ -432,8 +462,8 @@ async function handleReadReceiptEvent(event, roomId) {
       if (userId === matrixUserId && (!readData.thread_id || readData.thread_id === 'main')) {
         // the room was read here or on another device: the popups this device
         // still displays for messages up to that point are stale
-        closeRoomPopups(roomId, exists.origin_server_ts ?? newTimestamp);
-        if (isRoomReadUpTo(eventId, exists.origin_server_ts, roomId)) {
+        closeRoomPopups(roomId, readEventTimestamp || newTimestamp);
+        if (isRoomReadUpTo(eventId, readEventTimestamp, roomId)) {
           document.dispatchEvent(new CustomEvent('matrix-room-mark-full-read', {
             detail: { roomId }
           })
@@ -447,6 +477,45 @@ async function handleReadReceiptEvent(event, roomId) {
   if (updated) {
     await dbStorage.setValue(dbSettings, receiptsStore, storeKey, lastReads);
   }
+  if (ownReadEventsUpdated) {
+    await dbStorage.setValue(dbSettings, receiptsStore, ownReadEventsKey, ownReadEvents);
+  }
+}
+
+/**
+ * The event one of the current user's own read receipts points at, without a
+ * request whenever the page already knows it: the event is in the sync
+ * response's timeline, or this browser already looked it up for the receipt
+ * of the same thread (a sync without `since` sends every receipt again).
+ *
+ * @param {string} roomId Matrix room id
+ * @param {string} eventId event the receipt points at
+ * @param {Array<object>} [timelineEvents] the room's timeline in the same sync response
+ * @param {{eventId: string, ts: ?number}} [known] the event last looked up for
+ *        the user's receipt of that thread: its id and `origin_server_ts`,
+ *        null when it cannot be read
+ * @returns {Promise<{ts: ?number, recorded: boolean}>} `ts` is the event's
+ *          `origin_server_ts` (0 when it carries none), or null when the event
+ *          cannot be read; `recorded` is false only when the request failed
+ *          with another status than 404, the server's answer for an event
+ *          that does not exist or that the user may not see: that failure is
+ *          not kept, and the event is requested again the next time the
+ *          receipt comes
+ */
+async function getOwnReadEvent(roomId, eventId, timelineEvents, known) {
+  const timelineEvent = timelineEvents?.find(e => e.event_id === eventId);
+  if (timelineEvent) {
+    return {ts: timelineEvent.origin_server_ts ?? 0, recorded: true};
+  }
+  if (known?.eventId === eventId) {
+    return {ts: known.ts, recorded: true};
+  }
+  const response = await fetchEvent(roomId, eventId);
+  if (response.ok) {
+    const event = await response.json();
+    return {ts: event.origin_server_ts ?? 0, recorded: true};
+  }
+  return {ts: null, recorded: response.status === 404};
 }
 
 export function loadReadReceiptsForMessage(lastReads, message, isLast) {
@@ -2033,13 +2102,17 @@ export async function findReactionEventId(emoji, targetEventId, userId, roomId) 
   return match?.event_id || null;
 }
 
-export async function getEvent(roomId, eventId) {
+function fetchEvent(roomId, eventId) {
   const url = `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`;
-  const response = await fetch(url, {
+  return fetch(url, {
     headers: {
       'Authorization': `Bearer ${localStorage.getItem('matrix_access_token')}`
     }
   });
+}
+
+export async function getEvent(roomId, eventId) {
+  const response = await fetchEvent(roomId, eventId);
 
   if (!response.ok) {
     console.warn(`Failed to fetch event: ${eventId} in room ${roomId}, it may be deleted or inaccessible`);
