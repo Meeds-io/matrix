@@ -551,7 +551,10 @@ class ChatNotificationServiceTest extends MatrixBaseTest {
                                               "m.text",
                                               senderIdOnMatrix,
                                               List.of(receiverIdOnMatrix),
-                                              123456789);
+                                              123456789,
+                                              null,
+                                              null,
+                                              null);
     lenient().when(matrixHttpClient.getEventById(eventId, roomId, accessToken)).thenReturn(message);
   }
 
