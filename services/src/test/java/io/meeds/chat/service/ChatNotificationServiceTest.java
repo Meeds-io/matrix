@@ -275,7 +275,6 @@ class ChatNotificationServiceTest extends MatrixBaseTest {
     Space space = getSpaceInstance(4);
     spaceService.addMember(space, "john");
     spacesToDelete.add(space);
-    spaceService.addMember(space, "john");
     String roomId = matrixService.getRoomBySpace(space).getRoomId();
 
     when(matrixHttpClient.getEventById("evt1", roomId, accessToken))
