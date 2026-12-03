@@ -134,7 +134,7 @@
     {
       "name": "search_chat_messages",
       "title": "Search Chat Messages",
-      "description": "Full-text search the current user's chat messages by keyword. By default searches across all of the user's conversations; pass conversation_id to restrict the search to a single conversation. Returns each matching message with its text, sender, timestamp and the conversation it belongs to (id and title), most recent first. Use this to find where something was discussed before reading a whole conversation.",
+      "description": "Full-text search the current user's chat messages by keyword. By default searches across all of the user's conversations; pass conversation_id to restrict the search to a single conversation. Returns each matching message with its text, sender, timestamp and the conversation it belongs to (id and title), most recent first. Use this to find where something was discussed before reading a whole conversation. In a run limited to a space, pass that space's chat room id as conversation_id: a search across all conversations is refused there.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -144,7 +144,7 @@
           },
           "conversation_id": {
             "type": "string",
-            "description": "Optional Matrix room id (as returned by list_chat_conversations) to restrict the search to a single conversation; omit to search everywhere"
+            "description": "Optional Matrix room id (as returned by list_chat_conversations) to restrict the search to a single conversation; omit to search everywhere, except in a run limited to a space, which must pass that space's room id"
           }
         },
         "required": [

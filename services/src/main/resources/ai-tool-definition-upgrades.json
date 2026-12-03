@@ -1,0 +1,10 @@
+{
+  "tools": [
+    {
+      "name": "search_chat_messages",
+      "replaced_definitions": [
+        "1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a"
+      ]
+    }
+  ]
+}

@@ -158,4 +158,35 @@ class ChatToolDefinitionsTest {
       assertThrows(SpaceScopeRefusedException.class, () -> service.enforce("search_chat_messages", search, refused, run), refused);
     }
   }
+
+  /**
+   * The search's new text, which tells a run limited to a space to pass that
+   * space's room id, reaches an upgraded instance on a plain restart: the
+   * add-on lists the digest of the text it shipped before (jq -jcS
+   * '{description, input_schema}' | shasum -a 256, on feature/rtd before
+   * EXO-96257), and the current text replaces nothing.
+   * Mutants: the digest dropped or changed, the sentence dropped.
+   *
+   * @throws Exception when a file can't be read
+   */
+  @Test
+  void searchReplacesTheTextItShippedBefore() throws Exception {
+    JSONObject upgrades;
+    try (InputStream file = getClass().getResourceAsStream("/ai-tool-definition-upgrades.json")) {
+      upgrades = new JSONObject(new String(file.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+    }
+    JSONArray tools = upgrades.getJSONArray("tools");
+    assertEquals(1, tools.length());
+    assertEquals("search_chat_messages", tools.getJSONObject(0).getString("name"));
+    JSONArray replaced = tools.getJSONObject(0).getJSONArray("replaced_definitions");
+    assertEquals(1, replaced.length());
+    assertEquals("1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a", replaced.getString(0));
+    SimpleToolDefinition search = McpToolUtils.parseToolDefinitions(getClass().getResource("/ai-tool-definitions.json"))
+                                              .stream()
+                                              .filter(tool -> "search_chat_messages".equals(tool.getName()))
+                                              .findFirst()
+                                              .orElseThrow();
+    assertFalse(replaced.getString(0).equals(McpToolUtils.definitionDigest(search.getDescription(), search.getInputSchema())));
+    assertTrue(search.getDescription().contains("In a run limited to a space, pass that space's chat room id as conversation_id"));
+  }
 }
