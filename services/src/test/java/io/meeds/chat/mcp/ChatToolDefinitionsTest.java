@@ -20,26 +20,42 @@ package io.meeds.chat.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+
+import io.meeds.mcp.server.constant.Origin;
+import io.meeds.mcp.server.model.ActingIdentity;
+import io.meeds.mcp.server.model.SimpleToolDefinition;
+import io.meeds.mcp.server.model.SpaceScopeRefusedException;
+import io.meeds.mcp.server.plugin.SpaceScopeResolver;
+import io.meeds.mcp.server.service.McpToolSpaceScopeService;
+import io.meeds.mcp.server.util.McpToolUtils;
 
 /**
  * The chat tools' space scope: in a run limited to a space, a room can be
  * read and written to through its id, which the chat_room resolver ties to
- * the space; nothing lists or searches the user's conversations, or messages
- * a user by username.
+ * the space, and searched in through that id (a search across all the user's
+ * conversations names no room, so the space scope refuses it); nothing lists
+ * the user's conversations, or messages a user by username.
  */
 class ChatToolDefinitionsTest {
 
   @Test
-  void roomReadAndWriteDeclareTheirSpaceScopeAndNothingElseDoes() throws Exception {
+  void roomReadSearchAndWriteDeclareTheirSpaceScopeAndNothingElseDoes() throws Exception {
     Map<String, JSONObject> tools = new HashMap<>();
     try (InputStream definitions = getClass().getResourceAsStream("/ai-tool-definitions.json")) {
       JSONArray array = new JSONObject(new String(definitions.readAllBytes())).getJSONArray("tools");
@@ -54,6 +70,12 @@ class ChatToolDefinitionsTest {
     assertEquals("matrix_room", read.getString("id_format"));
     assertEquals("[\"limit\"]", read.getJSONArray("allowed_args").toString());
 
+    JSONObject search = tools.get("search_chat_messages").getJSONObject("space_scope");
+    assertEquals("conversation_id", search.getString("object_arg"));
+    assertEquals(ChatRoomSpaceScopeResolver.NAME, search.getString("resolver"));
+    assertEquals("matrix_room", search.getString("id_format"));
+    assertEquals("[\"query\"]", search.getJSONArray("allowed_args").toString());
+
     JSONObject write = tools.get("send_chat_message").getJSONObject("space_scope");
     assertEquals("conversation_id", write.getString("object_arg"));
     assertEquals(ChatRoomSpaceScopeResolver.NAME, write.getString("resolver"));
@@ -65,7 +87,7 @@ class ChatToolDefinitionsTest {
     assertEquals("[\"username\",\"text\"]",
                  tools.get("send_direct_message").getJSONObject("input_schema").getJSONArray("required").toString());
 
-    for (String unscoped : new String[] { "search_chat_messages", "list_chat_conversations", "get_unread_chat_messages",
+    for (String unscoped : new String[] { "list_chat_conversations", "get_unread_chat_messages",
         "send_direct_message" }) {
       assertFalse(tools.get(unscoped).has("space_scope"), unscoped);
     }
@@ -101,5 +123,39 @@ class ChatToolDefinitionsTest {
       }
     }
     assertEquals(Map.of("send_chat_message", "member"), roles);
+  }
+
+  /**
+   * The shipped search declaration, run through the server's check under a
+   * space scope with the room resolver answering: a search in the room of
+   * the space passes as sent; one in another space's room, in a direct
+   * message, with no room (all the user's conversations), or with an
+   * argument the declaration doesn't accept is refused.
+   * Mutants: the declaration dropped; another argument accepted.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void searchIsEnforcedUnderASpaceScope() {
+    SpaceScopeResolver rooms = mock(SpaceScopeResolver.class);
+    when(rooms.getName()).thenReturn(ChatRoomSpaceScopeResolver.NAME);
+    when(rooms.spaceOf("!space:matrix.test")).thenReturn(12L);
+    when(rooms.spaceOf("!other:matrix.test")).thenReturn(13L);
+    when(rooms.spaceOf("!direct:matrix.test")).thenReturn(null);
+    ObjectProvider<SpaceScopeResolver> provider = mock(ObjectProvider.class);
+    when(provider.orderedStream()).thenAnswer(invocation -> Stream.of(rooms));
+    McpToolSpaceScopeService service = new McpToolSpaceScopeService(provider);
+    ActingIdentity run = ActingIdentity.agent("support-desk", "SUPPORT_DESK", Origin.MENTION, 12L);
+    SimpleToolDefinition search = McpToolUtils.parseToolDefinitions(getClass().getResource("/ai-tool-definitions.json"))
+                                              .stream()
+                                              .collect(Collectors.toMap(SimpleToolDefinition::getName, tool -> tool))
+                                              .get("search_chat_messages");
+
+    String inSpace = "{\"query\":\"budget\",\"conversation_id\":\"!space:matrix.test\"}";
+    assertSame(inSpace, service.enforce("search_chat_messages", search, inSpace, run));
+    for (String refused : new String[] { "{\"query\":\"budget\",\"conversation_id\":\"!other:matrix.test\"}",
+        "{\"query\":\"budget\",\"conversation_id\":\"!direct:matrix.test\"}", "{\"query\":\"budget\"}",
+        "{\"query\":\"budget\",\"conversation_id\":\"!space:matrix.test\",\"space_id\":12}" }) {
+      assertThrows(SpaceScopeRefusedException.class, () -> service.enforce("search_chat_messages", search, refused, run), refused);
+    }
   }
 }

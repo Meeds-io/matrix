@@ -32,6 +32,7 @@ import io.meeds.mcp.server.plugin.SpaceScopeResolver;
 /**
  * Tells the MCP server which space a chat room belongs to, for the chat tools
  * that reach a room by its id ({@code get_chat_messages},
+ * {@code search_chat_messages},
  * {@code send_chat_message}) while their call is limited to one space: a
  * digital worker's run in a space's room can then read that room, and no
  * other.
