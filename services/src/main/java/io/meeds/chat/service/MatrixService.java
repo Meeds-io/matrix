@@ -95,6 +95,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Stream;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
 import static org.apache.commons.lang3.StringUtils.isNumeric;
@@ -422,6 +423,28 @@ public class MatrixService {
    */
   public Room linkSpaceToMatrixRoom(long spaceId, String roomId, RoomStatus roomStatus) {
     return matrixRoomStorage.saveRoomForSpace(spaceId, roomId, roomStatus);
+  }
+
+  /**
+   * Tells whether a room id is already recorded for a space (enabled or not)
+   * or for a direct message. A stored room id is the complete id of a direct
+   * message, the id without its server part for a space room created before
+   * room version 12, and the whole id for a room version 12 room, so the id is
+   * looked up as given, in its stored form and in its complete form, each one
+   * matched whole.
+   *
+   * @param roomId the room id, as handed over by a caller
+   * @return true when a room row holds this room
+   */
+  public boolean isRoomIdStored(String roomId) {
+    if (StringUtils.isBlank(roomId)) {
+      return false;
+    }
+    return matrixRoomStorage.existsByAnyRoomId(Stream.of(roomId,
+                                                         MatrixRoomIdUtils.toStoredRoomId(roomId),
+                                                         MatrixRoomIdUtils.toFullRoomId(roomId))
+                                                     .distinct()
+                                                     .toList());
   }
 
   /**

@@ -541,6 +541,7 @@ class MatrixRestTest {
     verify(spaceService, times(2)).canManageSpace(space, SIMPLE_USER);
     verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
     verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));
+    verify(matrixService, never()).isRoomIdStored(nullable(String.class));
   }
 
   @Test
@@ -571,6 +572,28 @@ class MatrixRestTest {
                                                                           .param("roomId", "")
                                                                           .contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isBadRequest());
+
+    verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
+    verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));
+  }
+
+  @Test
+  void linkSpaceToRoomRefusesARoomAlreadyStoredForASpaceOrADirectMessage() throws Exception {
+    Space space = linkableSpace();
+    when(spaceService.canManageSpace(space, SIMPLE_USER)).thenReturn(true);
+    when(matrixService.isRoomIdStored("!roomIdenitifier:matrix.meeds.tn")).thenReturn(true);
+    when(matrixService.isRoomIdStored("!roomIdenitifier")).thenReturn(true);
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
+                                                                          .param("spaceGroupId", "groupOne")
+                                                                          .param("roomId", "!roomIdenitifier:matrix.meeds.tn")
+                                                                          .contentType(MediaType.APPLICATION_JSON));
+    response.andExpect(status().isConflict());
+    response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
+                                                            .param("spaceGroupId", "groupOne")
+                                                            .param("roomId", "!roomIdenitifier")
+                                                            .contentType(MediaType.APPLICATION_JSON));
+    response.andExpect(status().isConflict());
 
     verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
     verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));

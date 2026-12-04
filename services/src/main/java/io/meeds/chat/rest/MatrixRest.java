@@ -276,7 +276,7 @@ public class MatrixRest implements ResourceContainer {
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
       @ApiResponse(responseCode = "403", description = "The user cannot manage the space"),
       @ApiResponse(responseCode = "404", description = "The space was not found"),
-      @ApiResponse(responseCode = "409", description = "The space already has a room"),
+      @ApiResponse(responseCode = "409", description = "The space already has a room, or the room is already in use"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public boolean linkSpaceToRoom(HttpServletRequest request, @RequestParam("spaceGroupId")
   String spaceGroupId, @RequestParam(name = "roomId")
@@ -307,6 +307,9 @@ public class MatrixRest implements ResourceContainer {
     if (room != null && StringUtils.isNotBlank(room.getRoomId())) {
       throw new ResponseStatusException(HttpStatus.CONFLICT,
                                         "space with group Id " + spaceGroupId + "has already a room with ID " + room.getRoomId());
+    }
+    if (StringUtils.isNotBlank(roomId) && matrixService.isRoomIdStored(roomId)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "the room is already linked to a space or to a direct message");
     }
 
     if (StringUtils.isBlank(roomId)) {

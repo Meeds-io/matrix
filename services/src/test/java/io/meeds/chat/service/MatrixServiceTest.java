@@ -704,6 +704,58 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertNotNull(room1);
   }
 
+  /**
+   * Runs the real DAO over HSQLDB, with the three stored shapes of a room id: a
+   * DM stored complete, a space room stored without its server part, a disabled
+   * space room, and a room version 12 id stored whole.
+   */
+  @Test
+  void isRoomIdStoredMatchesWholeTheStoredAndTheCompleteFormsOfARoom() throws Exception {
+    String dmRoomId = "!isRoomIdStoredDm:matrix.exo.tn";
+    String spaceRoomLocalPart = "!isRoomIdStoredSpace";
+    String disabledRoomLocalPart = "!isRoomIdStoredDisabled";
+    String roomV12Id = "!-GWecwzq27coEHKwQSgJnr2PzFDU_Pm6opoUwNkL_s8";
+    Room dm = new Room();
+    dm.setRoomId(dmRoomId);
+    dm.setFirstParticipant("tom");
+    dm.setSecondParticipant("mary");
+    matrixService.createDirectMessagingRoom(dm);
+    matrixService.linkSpaceToMatrixRoom(987654321L, spaceRoomLocalPart, RoomStatus.ENABLED);
+    matrixService.linkSpaceToMatrixRoom(987654322L, disabledRoomLocalPart, RoomStatus.DISABLED);
+    matrixService.linkSpaceToMatrixRoom(987654323L, roomV12Id, RoomStatus.ENABLED);
+    try {
+      // a DM stored complete: found complete and by its local part
+      assertTrue(matrixService.isRoomIdStored(dmRoomId));
+      assertTrue(matrixService.isRoomIdStored("!isRoomIdStoredDm"));
+      // a space room stored without its server part: found by it and complete
+      assertTrue(matrixService.isRoomIdStored(spaceRoomLocalPart));
+      assertTrue(matrixService.isRoomIdStored(spaceRoomLocalPart + ":matrix.exo.tn"));
+      // a disabled space room is still in use
+      assertTrue(matrixService.isRoomIdStored(disabledRoomLocalPart));
+      assertTrue(matrixService.isRoomIdStored(disabledRoomLocalPart + ":matrix.exo.tn"));
+      // a room version 12 id is matched whole
+      assertTrue(matrixService.isRoomIdStored(roomV12Id));
+
+      // an id is never matched by prefix, in either direction
+      assertFalse(matrixService.isRoomIdStored("!isRoomIdStored"));
+      assertFalse(matrixService.isRoomIdStored("!isRoomIdStoredSpac"));
+      assertFalse(matrixService.isRoomIdStored(spaceRoomLocalPart + "x"));
+      assertFalse(matrixService.isRoomIdStored(roomV12Id.substring(0, 20)));
+      // nor with the server part of another server
+      assertFalse(matrixService.isRoomIdStored(spaceRoomLocalPart + ":other.server"));
+      assertFalse(matrixService.isRoomIdStored("!isRoomIdStoredUnknown"));
+      assertFalse(matrixService.isRoomIdStored(""));
+      assertFalse(matrixService.isRoomIdStored(null));
+    } finally {
+      matrixService.deleteRoom(dmRoomId);
+      matrixService.deleteRoom(spaceRoomLocalPart);
+      matrixService.deleteRoom(disabledRoomLocalPart);
+      matrixService.deleteRoom(roomV12Id);
+    }
+    assertFalse(matrixService.isRoomIdStored(dmRoomId));
+    assertFalse(matrixService.isRoomIdStored(spaceRoomLocalPart));
+  }
+
   @Test
   void enableSpaceChat() throws Exception {
     Space space = getSpaceInstance(1);

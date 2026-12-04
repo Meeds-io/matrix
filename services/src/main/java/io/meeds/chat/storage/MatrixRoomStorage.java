@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 @Component
@@ -109,6 +110,18 @@ public class MatrixRoomStorage {
 
   private List<Room> toDirectMessagingRoomModelList(List<RoomEntity> roomEntities) {
     return roomEntities.stream().map(MatrixRoomStorage::toRoomModel).toList();
+  }
+
+  /**
+   * Tells whether a room is recorded under one of the given ids, for a space
+   * (enabled or not) or for a direct message. The ids are matched whole, never
+   * by prefix.
+   *
+   * @param roomIds the room ids to look for
+   * @return true when a room row holds exactly one of the ids
+   */
+  public boolean existsByAnyRoomId(Collection<String> roomIds) {
+    return matrixRoomDAO.existsByRoomIdIn(roomIds);
   }
 
   public void removeMatrixRoom(String roomId) {
