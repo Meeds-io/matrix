@@ -269,13 +269,16 @@ public class MatrixRest implements ResourceContainer {
 
   }
 
-  @GetMapping("linkRoom")
+  @PostMapping("linkRoom")
   @Secured("users")
   @Operation(summary = "Set the matrix room bound to the current space", method = "POST", description = "Set the id of the matrix room bound to the current space")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
+      @ApiResponse(responseCode = "403", description = "The user cannot manage the space"),
+      @ApiResponse(responseCode = "404", description = "The space was not found"),
+      @ApiResponse(responseCode = "409", description = "The space already has a room"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public boolean linkSpaceToRoom(@RequestParam("spaceGroupId")
+  public boolean linkSpaceToRoom(HttpServletRequest request, @RequestParam("spaceGroupId")
   String spaceGroupId, @RequestParam(name = "roomId")
   String roomId, @RequestParam(name = "create", required = false)
   Boolean create) {
@@ -290,13 +293,23 @@ public class MatrixRest implements ResourceContainer {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "space with group Id " + spaceGroupId + " was not found");
     }
 
+    if (!spaceService.canManageSpace(space, request.getRemoteUser())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                                        "Current user does not have the needed privileges to link a room to the space");
+    }
+
+    if (StringUtils.isBlank(roomId) ? !Boolean.TRUE.equals(create) : !MatrixRoomIdUtils.isLocalRoomId(roomId)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                        "roomId must be a room id of the Matrix server of the platform, or empty with create=true");
+    }
+
     Room room = matrixService.getRoomBySpace(space);
     if (room != null && StringUtils.isNotBlank(room.getRoomId())) {
       throw new ResponseStatusException(HttpStatus.CONFLICT,
                                         "space with group Id " + spaceGroupId + "has already a room with ID " + room.getRoomId());
     }
 
-    if (StringUtils.isBlank(roomId) && create) {
+    if (StringUtils.isBlank(roomId)) {
       try {
         roomId = matrixService.createRoomForSpaceOnMatrix(space);
       } catch (Exception e) {
