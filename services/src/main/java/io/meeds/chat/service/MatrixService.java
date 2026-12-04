@@ -430,9 +430,12 @@ public class MatrixService {
    * {@link #getById(String)} looks a room up by the prefix of its stored id and
    * expects one row, so an id collides with a recorded one when it is equal to
    * it, extends it or is a prefix of it: a second row answering to that prefix
-   * makes the lookup of the other room fail. The ids are compared the way
-   * {@link #getById(String)} compares them: the lookup id is the id without
-   * its server part, matched against the id as stored.
+   * makes the lookup of the other room fail. The lookup id is the id without
+   * its server part, matched against the id as stored, and the ids are compared
+   * without regard to case: the table of a MySQL deployment has a
+   * case-insensitive collation, where the lookup matches {@code !abc} against
+   * {@code !ABCx}. On a database whose lookup is case-sensitive, an id that
+   * differs from a recorded one by case only is refused as well.
    * <p>
    * Reads every recorded room id: the table holds a row per space and per
    * direct message, and the caller is an administration act.
@@ -449,7 +452,8 @@ public class MatrixService {
     return matrixRoomStorage.getAllRoomIds()
                             .stream()
                             .filter(StringUtils::isNotBlank)
-                            .anyMatch(storedId -> roomId.startsWith(extractRoomId(storedId)) || storedId.startsWith(lookupId));
+                            .anyMatch(storedId -> StringUtils.startsWithIgnoreCase(roomId, extractRoomId(storedId))
+                                || StringUtils.startsWithIgnoreCase(storedId, lookupId));
   }
 
   /**

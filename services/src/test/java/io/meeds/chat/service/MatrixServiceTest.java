@@ -757,7 +757,26 @@ class MatrixServiceTest extends MatrixBaseTest {
       assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseD"));
       assertTrue(matrixService.isRoomIdInUse(roomV12Id.substring(0, 20)));
 
+      // the lookup of a MySQL deployment matches a prefix without regard to
+      // case, so a case variant of a recorded id, extended or truncated, is in
+      // use too: the DM, the space room and the v12 id
+      assertTrue(matrixService.isRoomIdInUse(dmRoomId.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toLowerCase() + "x"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPACEX:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!isroomidinusespac"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPAC:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase() + "x"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase().substring(0, 20)));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase().substring(0, 20)));
+
       // an id that overlaps no recorded id is free
+      assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEUNKNOWN"));
       assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown"));
       assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown:matrix.exo.tn"));
       assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseSpaZ"));
@@ -773,6 +792,7 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart));
     assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseDmX"));
     assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUse"));
+    assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
   }
 
   @Test
