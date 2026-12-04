@@ -462,15 +462,28 @@ email:
 ## Appendix — Linking an existing space to a Matrix room
 
 A REST endpoint links an eXo space to a Matrix room (creating the room if
-needed):
+needed). It is a `POST`, sent as a logged-in user, and answers `true`; the
+parameters are read from the query string or from form fields:
 
 ```
-GET /portal/rest/matrix/linkroom?spaceGroupId=<groupId>&roomId=<roomId>&create=true
+curl -X POST 'https://<server>/matrix/rest/matrix/linkRoom' \
+  -b '<session cookies of a space manager or platform administrator>' \
+  --data-urlencode 'spaceGroupId=<groupId>' \
+  --data-urlencode 'roomId=' \
+  --data-urlencode 'create=true'
 ```
 
 - `spaceGroupId` (required) — the space's group id, taken from its URL
   between `:spaces:` and the next `/` (e.g. `support_team` for
   `/portal/g/:spaces:support_team/`).
-- `roomId` (optional) — an existing Matrix room's technical id.
+- `roomId` (required, empty to create a room) — an existing Matrix room's
+  technical id.
 - `create` — ignored if `roomId` is set; when `true`, creates a new room for
   the space. Defaults to `false`.
+
+The caller must be a manager of the space or a platform administrator, else the
+answer is 403. `roomId` must be a room of the platform's own Matrix server,
+`!<localpart>:<server name>` or the stored local part `!<localpart>` (a room
+version 12 id has no server part and is refused), else the answer is 400. A
+`roomId` already used by a space or a direct message, or a space that already
+has a room, gets a 409.

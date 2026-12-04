@@ -62,10 +62,20 @@ email:
 This is useful when the space is already created.
 A REST web service was implemented to link an existing space to a room or even to create the room on Matrix server.
 ### Service URL :
-Here is the URl to link a Matrix room to an existing space
-- http://SERVER_DOMAIN/portal/rest/matrix/linkroom?spaceGroupId=my_new_space&roomId=ROOM_ID&create=true
+Here is the request to link a Matrix room to an existing space. It is a **POST** sent as a logged-in user (the parameters are read from the query string or from form fields), and it answers _true_:
+```
+curl -X POST 'http://SERVER_DOMAIN/matrix/rest/matrix/linkRoom' \
+  -b '<session cookies of a space manager or platform administrator>' \
+  --data-urlencode 'spaceGroupId=my_new_space' \
+  --data-urlencode 'roomId=ROOM_ID' \
+  --data-urlencode 'create=false'
+```
   Parameters :
 - spaceGroupId : the group ID of the space that we want to link. We can get it from the space URL. it is the words between the **:spaces:** and the next **/** character.
   For example : **Required** if the space URL is /portal/g/:spaces:support_team/ then the groupId is **support_team**
-- roomId : **Optional** the technical ID of the room on the Matrix server if it is already created
+- roomId : **Required**, the technical ID of the room on the Matrix server if it is already created, empty to create the room
 - create: **Ignored** if the parameter _roomId_ is not empty. If it has the value to _true_ if we want to create a room for the space defined by the parameter spaceGroupId. Defaults to false
+  Rules :
+- The caller must be a manager of the space or a platform administrator, else the answer is 403.
+- The roomId must be a room of the platform's own Matrix server, `!LOCALPART:SERVER_NAME` or the stored local part `!LOCALPART` (a room version 12 id has no server part and is refused), else the answer is 400.
+- A roomId already used by a space or a direct message, or a space that already has a room, gets a 409.
