@@ -23,14 +23,14 @@ import io.meeds.chat.entity.RoomStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
-import java.util.Collection;
 import java.util.List;
 
 public interface MatrixRoomDAO extends JpaRepository<RoomEntity, Long> {
 
   public RoomEntity findByRoomId(String roomId);
 
-  public boolean existsByRoomIdIn(Collection<String> roomIds);
+  @Query("SELECT m.roomId FROM MatrixRoom m WHERE m.roomId IS NOT NULL")
+  public List<String> findAllRoomIds();
 
   public RoomEntity findBySpaceId(Long spaceId);
 

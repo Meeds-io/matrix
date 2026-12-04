@@ -95,7 +95,6 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.stream.Stream;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
 import static org.apache.commons.lang3.StringUtils.isNumeric;
@@ -426,25 +425,31 @@ public class MatrixService {
   }
 
   /**
-   * Tells whether a room id is already recorded for a space (enabled or not)
-   * or for a direct message. A stored room id is the complete id of a direct
-   * message, the id without its server part for a space room created before
-   * room version 12, and the whole id for a room version 12 room, so the id is
-   * looked up as given, in its stored form and in its complete form, each one
-   * matched whole.
+   * Tells whether a room id handed over by a caller collides with a recorded
+   * room, whether it is a space room (enabled or not) or a direct message.
+   * {@link #getById(String)} looks a room up by the prefix of its stored id and
+   * expects one row, so an id collides with a recorded one when it is equal to
+   * it, extends it or is a prefix of it: a second row answering to that prefix
+   * makes the lookup of the other room fail. The ids are compared the way
+   * {@link #getById(String)} compares them: the lookup id is the id without
+   * its server part, matched against the id as stored.
+   * <p>
+   * Reads every recorded room id: the table holds a row per space and per
+   * direct message, and the caller is an administration act.
    *
    * @param roomId the room id, as handed over by a caller
-   * @return true when a room row holds this room
+   * @return true when a room row holds this room, or a room whose id is a
+   *         prefix of it or starts with it
    */
-  public boolean isRoomIdStored(String roomId) {
+  public boolean isRoomIdInUse(String roomId) {
     if (StringUtils.isBlank(roomId)) {
       return false;
     }
-    return matrixRoomStorage.existsByAnyRoomId(Stream.of(roomId,
-                                                         MatrixRoomIdUtils.toStoredRoomId(roomId),
-                                                         MatrixRoomIdUtils.toFullRoomId(roomId))
-                                                     .distinct()
-                                                     .toList());
+    String lookupId = extractRoomId(roomId);
+    return matrixRoomStorage.getAllRoomIds()
+                            .stream()
+                            .filter(StringUtils::isNotBlank)
+                            .anyMatch(storedId -> roomId.startsWith(extractRoomId(storedId)) || storedId.startsWith(lookupId));
   }
 
   /**

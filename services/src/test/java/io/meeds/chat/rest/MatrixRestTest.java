@@ -24,6 +24,7 @@ import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -525,6 +526,9 @@ class MatrixRestTest {
   void linkSpaceToRoomRefusesAUserWhoCannotManageTheSpace() throws Exception {
     Space space = linkableSpace();
     when(spaceService.canManageSpace(space, SIMPLE_USER)).thenReturn(false);
+    Room roomOfTheSpace = new Room();
+    roomOfTheSpace.setRoomId("!roomOfTheSpace:matrix.meeds.tn");
+    when(matrixService.getRoomBySpace(space, true)).thenReturn(roomOfTheSpace);
 
     ResultActions response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
                                                                           .param("spaceGroupId", "groupOne")
@@ -541,7 +545,8 @@ class MatrixRestTest {
     verify(spaceService, times(2)).canManageSpace(space, SIMPLE_USER);
     verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
     verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));
-    verify(matrixService, never()).isRoomIdStored(nullable(String.class));
+    verify(matrixService, never()).isRoomIdInUse(nullable(String.class));
+    verify(matrixService, never()).getRoomBySpace(any(Space.class), anyBoolean());
   }
 
   @Test
@@ -578,11 +583,11 @@ class MatrixRestTest {
   }
 
   @Test
-  void linkSpaceToRoomRefusesARoomAlreadyStoredForASpaceOrADirectMessage() throws Exception {
+  void linkSpaceToRoomRefusesARoomInUseByASpaceOrADirectMessage() throws Exception {
     Space space = linkableSpace();
     when(spaceService.canManageSpace(space, SIMPLE_USER)).thenReturn(true);
-    when(matrixService.isRoomIdStored("!roomIdenitifier:matrix.meeds.tn")).thenReturn(true);
-    when(matrixService.isRoomIdStored("!roomIdenitifier")).thenReturn(true);
+    when(matrixService.isRoomIdInUse("!roomIdenitifier:matrix.meeds.tn")).thenReturn(true);
+    when(matrixService.isRoomIdInUse("!roomIdenitifier")).thenReturn(true);
 
     ResultActions response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
                                                                           .param("spaceGroupId", "groupOne")
@@ -594,6 +599,41 @@ class MatrixRestTest {
                                                             .param("roomId", "!roomIdenitifier")
                                                             .contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isConflict());
+
+    verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
+    verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));
+  }
+
+  @Test
+  void linkSpaceToRoomRefusesASpaceThatAlreadyHasARoomWhateverItsStatusOrId() throws Exception {
+    Space space = linkableSpace();
+    when(spaceService.canManageSpace(space, SIMPLE_USER)).thenReturn(true);
+
+    Room enabledRoom = new Room();
+    enabledRoom.setRoomId("!enabledRoom:matrix.meeds.tn");
+    enabledRoom.setStatus(RoomStatus.ENABLED.name());
+    Room disabledRoom = new Room();
+    disabledRoom.setRoomId("!disabledRoom:matrix.meeds.tn");
+    disabledRoom.setStatus(RoomStatus.DISABLED.name());
+    Room disabledRoomWithoutId = new Room();
+    disabledRoomWithoutId.setStatus(RoomStatus.DISABLED.name());
+    Room roomBeingEnabled = new Room();
+    roomBeingEnabled.setStatus(RoomStatus.ENABLE_IN_PROGRESS.name());
+    for (Room existingRoom : Arrays.asList(enabledRoom, disabledRoom, disabledRoomWithoutId, roomBeingEnabled)) {
+      when(matrixService.getRoomBySpace(space, true)).thenReturn(existingRoom);
+
+      ResultActions response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
+                                                                            .param("spaceGroupId", "groupOne")
+                                                                            .param("roomId", "!roomIdenitifier:matrix.meeds.tn")
+                                                                            .contentType(MediaType.APPLICATION_JSON));
+      response.andExpect(status().isConflict());
+      response = mockMvc.perform(post(REST_PATH + "/linkRoom").with(simpleUser())
+                                                              .param("spaceGroupId", "groupOne")
+                                                              .param("roomId", "")
+                                                              .param("create", "true")
+                                                              .contentType(MediaType.APPLICATION_JSON));
+      response.andExpect(status().isConflict());
+    }
 
     verify(matrixService, never()).linkSpaceToMatrixRoom(any(Space.class), nullable(String.class));
     verify(matrixService, never()).createRoomForSpaceOnMatrix(any(Space.class));
