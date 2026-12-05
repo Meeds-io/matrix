@@ -1533,8 +1533,7 @@ class MatrixServiceTest extends MatrixBaseTest {
    * user or a stranger, for an unknown space, a disabled room, a type
    * {@code dm} or a query the space's name does not contain. Without a space
    * the listing is unchanged.
-   * Mutants: the membership check dropped; the type filter dropped; the
-   * enabled-only lookup turned into one including the disabled rooms.
+   * Mutants: the membership check dropped; the type filter dropped.
    *
    * @throws Exception when a fixture can't be built
    */

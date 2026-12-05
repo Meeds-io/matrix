@@ -179,8 +179,7 @@ class ChatToolDefinitionsTest {
    * a limit, the call gets the run's space as {@code space_id}, so it lists
    * that space's room; the run's own space passes as sent; another space, or
    * an argument the declaration doesn't accept, is refused.
-   * Mutants: the declaration dropped; {@code when_absent} dropped; another
-   * argument accepted.
+   * Mutant: {@code when_absent} dropped.
    */
   @Test
   @SuppressWarnings("unchecked")
@@ -215,10 +214,10 @@ class ChatToolDefinitionsTest {
    * The new texts reach an upgraded instance on a plain restart: the add-on
    * lists the digest of each text it shipped before (jq -jcS '{description,
    * input_schema}' | shasum -a 256: the search's before EXO-96257 and before
-   * EXO-96623, the listing's before EXO-96623), and a current text replaces
-   * nothing. The search tells a run limited to a space where its room id
-   * comes from, the listing that it answers that space's room.
-   * Mutants: a digest dropped or changed, a sentence dropped.
+   * EXO-96623, the listing's before EXO-91899 and before EXO-96623), and a
+   * current text replaces nothing. The search tells a run limited to a space
+   * where its room id comes from, the listing that it answers that space's
+   * room.
    *
    * @throws Exception when a file can't be read
    */
@@ -237,7 +236,8 @@ class ChatToolDefinitionsTest {
                         java.util.List.of("1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a",
                                           "3c093396c4d35e0129d788a81b2cbc9da42f3659df7432ecbd51c7cda2c438e3"),
                         "list_chat_conversations",
-                        java.util.List.of("bccf6462fd7a0453ad89ca798e814ec1ccd41c5bd3314be70b3069097b289c3a")),
+                        java.util.List.of("3ae47f11c3a0085ee04c518598566cfb1b8233fb8d73147912f2c40ee41ca9cd",
+                                          "bccf6462fd7a0453ad89ca798e814ec1ccd41c5bd3314be70b3069097b289c3a")),
                  replaced.entrySet()
                          .stream()
                          .collect(Collectors.toMap(Map.Entry::getKey,
