@@ -111,6 +111,16 @@ public class MatrixRoomStorage {
     return roomEntities.stream().map(MatrixRoomStorage::toRoomModel).toList();
   }
 
+  /**
+   * @return the id of every recorded room, as stored: the complete id of a
+   *         direct message, the id without its server part for a space room
+   *         created before room version 12, the whole id for a room version 12
+   *         room
+   */
+  public List<String> getAllRoomIds() {
+    return matrixRoomDAO.findAllRoomIds();
+  }
+
   public void removeMatrixRoom(String roomId) {
     RoomEntity roomEntity = matrixRoomDAO.findByRoomId(roomId);
     matrixRoomDAO.delete(roomEntity);

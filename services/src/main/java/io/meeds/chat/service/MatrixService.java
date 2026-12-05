@@ -425,6 +425,38 @@ public class MatrixService {
   }
 
   /**
+   * Tells whether a room id handed over by a caller collides with a recorded
+   * room, whether it is a space room (enabled or not) or a direct message.
+   * {@link #getById(String)} looks a room up by the prefix of its stored id and
+   * expects one row, so an id collides with a recorded one when it is equal to
+   * it, extends it or is a prefix of it: a second row answering to that prefix
+   * makes the lookup of the other room fail. The lookup id is the id without
+   * its server part, matched against the id as stored, and the ids are compared
+   * without regard to case: the table of a MySQL deployment has a
+   * case-insensitive collation, where the lookup matches {@code !abc} against
+   * {@code !ABCx}. On a database whose lookup is case-sensitive, an id that
+   * differs from a recorded one by case only is refused as well.
+   * <p>
+   * Reads every recorded room id: the table holds a row per space and per
+   * direct message, and the caller is an administration act.
+   *
+   * @param roomId the room id, as handed over by a caller
+   * @return true when a room row holds this room, or a room whose id is a
+   *         prefix of it or starts with it
+   */
+  public boolean isRoomIdInUse(String roomId) {
+    if (StringUtils.isBlank(roomId)) {
+      return false;
+    }
+    String lookupId = extractRoomId(roomId);
+    return matrixRoomStorage.getAllRoomIds()
+                            .stream()
+                            .filter(StringUtils::isNotBlank)
+                            .anyMatch(storedId -> StringUtils.startsWithIgnoreCase(roomId, extractRoomId(storedId))
+                                || StringUtils.startsWithIgnoreCase(storedId, lookupId));
+  }
+
+  /**
    * Creates a room on Matrix for the space
    * 
    * @param space the space
