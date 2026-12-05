@@ -1572,6 +1572,10 @@ class MatrixServiceTest extends MatrixBaseTest {
       matrixService.enableSpaceChat(space, false);
       assertTrue(matrixService.getUserConversations("dragon", null, null, null, spaceId).isEmpty());
     } finally {
+      // the space's room is enabled again, as enableSpaceChat leaves it: the
+      // space's deletion removes only an enabled room, and a disabled row left
+      // behind breaks the room lookups of the tests that follow
+      matrixService.enableSpaceChat(space, true);
       matrixService.deleteRoom(dmRoomId);
     }
   }
