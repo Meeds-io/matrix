@@ -1575,6 +1575,76 @@ public class MatrixService {
   }
 
   /**
+   * Lists the conversations the given user participates in, as
+   * {@link #getUserConversations(String, String, String, Integer)} does, or,
+   * given a space, the chat room of that space only: its enabled room, when
+   * the user is a member of the space, of type {@code "space"} and matching
+   * the text, as that space's entry of
+   * {@link #getUserConversations(String)} would be. A direct message is never
+   * returned for a space. The space's room is looked up directly, rather than
+   * by listing every space of the user.
+   *
+   * @param userName the Meeds username
+   * @param type {@code "dm"} or {@code "space"} to keep one type only, blank to
+   *          keep both
+   * @param query the text to look for, blank to keep every conversation
+   * @param limit the maximum number of conversations to return, {@code null}
+   *          for no maximum
+   * @param spaceId the id of the space whose room to return, {@code null} for
+   *          every conversation of the user
+   * @return the matching conversations, never {@code null}: empty for a space
+   *         that does not exist, of which the user is not a member, or which
+   *         has no enabled room
+   */
+  public List<ChatConversation> getUserConversations(String userName,
+                                                     String type,
+                                                     String query,
+                                                     Integer limit,
+                                                     Long spaceId) {
+    if (spaceId == null) {
+      return getUserConversations(userName, type, query, limit);
+    }
+    ChatConversation conversation = getSpaceConversation(userName, spaceId);
+    if (conversation == null || StringUtils.isNotBlank(type) && !type.trim().equalsIgnoreCase(conversation.getType())) {
+      return Collections.emptyList();
+    }
+    String normalizedQuery = normalizeForMatch(query);
+    if (!normalizedQuery.isEmpty() && !normalizeForMatch(conversation.getTitle()).contains(normalizedQuery)) {
+      return Collections.emptyList();
+    }
+    return List.of(conversation);
+  }
+
+  /**
+   * Returns the conversation of a space's chat room for one of its members.
+   *
+   * @param userName the Meeds username
+   * @param spaceId the space id
+   * @return the conversation of the space's enabled room, null when the user
+   *         is blank, the space does not exist, the user is not a member of
+   *         it, it has no enabled room or the lookup fails
+   */
+  private ChatConversation getSpaceConversation(String userName, long spaceId) {
+    if (StringUtils.isBlank(userName)) {
+      return null;
+    }
+    try {
+      Space space = spaceService.getSpaceById(spaceId);
+      if (space == null || !spaceService.isMember(space, userName)) {
+        return null;
+      }
+      Room room = getRoomBySpaceId(spaceId);
+      if (room == null || StringUtils.isBlank(room.getRoomId())) {
+        return null;
+      }
+      return new ChatConversation(room.getRoomId(), "space", space.getDisplayName(), spaceId, null);
+    } catch (Exception e) {
+      LOG.warn("Could not read the chat room of space {} for user {}", spaceId, userName, e);
+      return null;
+    }
+  }
+
+  /**
    * Prepares a text for a case and accent insensitive match.
    *
    * @param text the text, possibly {@code null}

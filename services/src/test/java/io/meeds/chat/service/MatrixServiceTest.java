@@ -1527,6 +1527,56 @@ class MatrixServiceTest extends MatrixBaseTest {
   }
 
   /**
+   * Given a space, the listing answers that space's enabled room only, to one
+   * of its members (EXO-96623, what a digital worker's run limited to the
+   * space reads): never a direct message of the user, nothing to an invited
+   * user or a stranger, for an unknown space, a disabled room, a type
+   * {@code dm} or a query the space's name does not contain. Without a space
+   * the listing is unchanged.
+   * Mutants: the membership check dropped; the type filter dropped; the
+   * enabled-only lookup turned into one including the disabled rooms.
+   *
+   * @throws Exception when a fixture can't be built
+   */
+  @Test
+  void getUserConversationsOfASpaceAnswersItsEnabledRoomToAMemberOnly() throws Exception {
+    Space space = getSpaceInstance(1);
+    long spaceId = Long.parseLong(space.getId());
+    String spaceRoomId = matrixService.getRoomBySpace(space).getRoomId();
+    String dmRoomId = "!spaceScopedDmRoom:matrix.exo.tn";
+    Room dm = new Room();
+    dm.setRoomId(dmRoomId);
+    dm.setFirstParticipant("dragon");
+    dm.setSecondParticipant("raul");
+    matrixService.createDirectMessagingRoom(dm);
+    try {
+      List<ChatConversation> rooms = matrixService.getUserConversations("dragon", null, null, null, spaceId);
+      assertEquals(List.of(spaceRoomId), rooms.stream().map(ChatConversation::getRoomId).toList());
+      assertEquals("space", rooms.get(0).getType());
+      assertEquals(Long.valueOf(spaceId), rooms.get(0).getSpaceId());
+      assertEquals(space.getDisplayName(), rooms.get(0).getTitle());
+      assertNull(rooms.get(0).getUserName());
+      assertEquals(rooms, matrixService.getUserConversations("dragon", "space", "MY SPÂCE", 5, spaceId));
+
+      assertTrue(matrixService.getUserConversations("dragon", "dm", null, null, spaceId).isEmpty());
+      assertTrue(matrixService.getUserConversations("dragon", null, "raul", null, spaceId).isEmpty());
+      assertTrue(matrixService.getUserConversations("mary", null, null, null, spaceId).isEmpty());
+      assertTrue(matrixService.getUserConversations("john", null, null, null, spaceId).isEmpty());
+      assertTrue(matrixService.getUserConversations("  ", null, null, null, spaceId).isEmpty());
+      assertTrue(matrixService.getUserConversations("dragon", null, null, null, 999999L).isEmpty());
+
+      List<ChatConversation> all = matrixService.getUserConversations("dragon", null, null, null, null);
+      assertTrue(all.stream().anyMatch(conversation -> dmRoomId.equals(conversation.getRoomId())));
+      assertTrue(all.stream().anyMatch(conversation -> spaceRoomId.equals(conversation.getRoomId())));
+
+      matrixService.enableSpaceChat(space, false);
+      assertTrue(matrixService.getUserConversations("dragon", null, null, null, spaceId).isEmpty());
+    } finally {
+      matrixService.deleteRoom(dmRoomId);
+    }
+  }
+
+  /**
    * Gives back the Matrix ids {@link #setMatrixId(String, String)} replaced, so
    * that a later test of the suite, which shares the profiles, finds a user
    * without a Matrix account still without one.

@@ -49,8 +49,10 @@ import io.meeds.mcp.server.util.McpToolUtils;
  * The chat tools' space scope: in a run limited to a space, a room can be
  * read and written to through its id, which the chat_room resolver ties to
  * the space, and searched in through that id (a search across all the user's
- * conversations names no room, so the space scope refuses it); nothing lists
- * the user's conversations, or messages a user by username.
+ * conversations names no room, so the space scope refuses it); the listing
+ * answers the space's own room, its space argument filled with the run's space
+ * (EXO-96623); nothing lists the user's other conversations, or messages a user
+ * by username.
  */
 class ChatToolDefinitionsTest {
 
@@ -83,12 +85,24 @@ class ChatToolDefinitionsTest {
     assertEquals("[\"text\"]", write.getJSONArray("allowed_args").toString());
     assertTrue(tools.get("send_chat_message").getBoolean("require_approval"));
 
+    JSONObject list = tools.get("list_chat_conversations").getJSONObject("space_scope");
+    assertEquals("space_id", list.getString("space_arg"));
+    assertEquals("use_scope", list.getString("when_absent"));
+    assertEquals("[\"type\",\"query\",\"limit\"]", list.getJSONArray("allowed_args").toString());
+    assertFalse(list.has("object_arg"));
+    assertFalse(list.has("space_admin"));
+    assertEquals("integer",
+                 tools.get("list_chat_conversations")
+                      .getJSONObject("input_schema")
+                      .getJSONObject("properties")
+                      .getJSONObject("space_id")
+                      .getString("type"));
+
     assertTrue(tools.get("send_direct_message").getBoolean("require_approval"));
     assertEquals("[\"username\",\"text\"]",
                  tools.get("send_direct_message").getJSONObject("input_schema").getJSONArray("required").toString());
 
-    for (String unscoped : new String[] { "list_chat_conversations", "get_unread_chat_messages",
-        "send_direct_message" }) {
+    for (String unscoped : new String[] { "get_unread_chat_messages", "send_direct_message" }) {
       assertFalse(tools.get(unscoped).has("space_scope"), unscoped);
     }
   }
@@ -160,33 +174,87 @@ class ChatToolDefinitionsTest {
   }
 
   /**
-   * The search's new text, which tells a run limited to a space to pass that
-   * space's room id, reaches an upgraded instance on a plain restart: the
-   * add-on lists the digest of the text it shipped before (jq -jcS
-   * '{description, input_schema}' | shasum -a 256, on feature/rtd before
-   * EXO-96257), and the current text replaces nothing.
-   * Mutants: the digest dropped or changed, the sentence dropped.
+   * The shipped listing declaration, run through the server's check under a
+   * space scope (EXO-96623): with no argument, or with only a type, a query or
+   * a limit, the call gets the run's space as {@code space_id}, so it lists
+   * that space's room; the run's own space passes as sent; another space, or
+   * an argument the declaration doesn't accept, is refused.
+   * Mutants: the declaration dropped; {@code when_absent} dropped; another
+   * argument accepted.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void listingIsLimitedToTheRunsSpace() {
+    ObjectProvider<SpaceScopeResolver> provider = mock(ObjectProvider.class);
+    when(provider.orderedStream()).thenAnswer(invocation -> Stream.empty());
+    McpToolSpaceScopeService service = new McpToolSpaceScopeService(provider);
+    ActingIdentity run = ActingIdentity.agent("support-desk", "SUPPORT_DESK", Origin.MENTION, 12L);
+    SimpleToolDefinition list = McpToolUtils.parseToolDefinitions(getClass().getResource("/ai-tool-definitions.json"))
+                                            .stream()
+                                            .collect(Collectors.toMap(SimpleToolDefinition::getName, tool -> tool))
+                                            .get("list_chat_conversations");
+
+    assertEquals(12L, new JSONObject(service.enforce("list_chat_conversations", list, "{}", run)).getLong("space_id"));
+    JSONObject filtered = new JSONObject(service.enforce("list_chat_conversations",
+                                                         list,
+                                                         "{\"type\":\"space\",\"query\":\"zephyr\",\"limit\":3}",
+                                                         run));
+    assertEquals(12L, filtered.getLong("space_id"));
+    assertEquals("zephyr", filtered.getString("query"));
+    String inSpace = "{\"space_id\":12}";
+    assertEquals(12L, new JSONObject(service.enforce("list_chat_conversations", list, inSpace, run)).getLong("space_id"));
+    for (String refused : new String[] { "{\"space_id\":13}", "{\"conversation_id\":\"!space:matrix.test\"}",
+        "{\"space_id\":12,\"user_name\":\"john\"}" }) {
+      assertThrows(SpaceScopeRefusedException.class,
+                   () -> service.enforce("list_chat_conversations", list, refused, run),
+                   refused);
+    }
+  }
+
+  /**
+   * The new texts reach an upgraded instance on a plain restart: the add-on
+   * lists the digest of each text it shipped before (jq -jcS '{description,
+   * input_schema}' | shasum -a 256: the search's before EXO-96257 and before
+   * EXO-96623, the listing's before EXO-96623), and a current text replaces
+   * nothing. The search tells a run limited to a space where its room id
+   * comes from, the listing that it answers that space's room.
+   * Mutants: a digest dropped or changed, a sentence dropped.
    *
    * @throws Exception when a file can't be read
    */
   @Test
-  void searchReplacesTheTextItShippedBefore() throws Exception {
+  void changedTextsReplaceTheTextsTheyShippedBefore() throws Exception {
     JSONObject upgrades;
     try (InputStream file = getClass().getResourceAsStream("/ai-tool-definition-upgrades.json")) {
       upgrades = new JSONObject(new String(file.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
     }
+    Map<String, JSONArray> replaced = new HashMap<>();
     JSONArray tools = upgrades.getJSONArray("tools");
-    assertEquals(1, tools.length());
-    assertEquals("search_chat_messages", tools.getJSONObject(0).getString("name"));
-    JSONArray replaced = tools.getJSONObject(0).getJSONArray("replaced_definitions");
-    assertEquals(1, replaced.length());
-    assertEquals("1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a", replaced.getString(0));
-    SimpleToolDefinition search = McpToolUtils.parseToolDefinitions(getClass().getResource("/ai-tool-definitions.json"))
-                                              .stream()
-                                              .filter(tool -> "search_chat_messages".equals(tool.getName()))
-                                              .findFirst()
-                                              .orElseThrow();
-    assertFalse(replaced.getString(0).equals(McpToolUtils.definitionDigest(search.getDescription(), search.getInputSchema())));
-    assertTrue(search.getDescription().contains("In a run limited to a space, pass that space's chat room id as conversation_id"));
+    for (int i = 0; i < tools.length(); i++) {
+      replaced.put(tools.getJSONObject(i).getString("name"), tools.getJSONObject(i).getJSONArray("replaced_definitions"));
+    }
+    assertEquals(Map.of("search_chat_messages",
+                        java.util.List.of("1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a",
+                                          "3c093396c4d35e0129d788a81b2cbc9da42f3659df7432ecbd51c7cda2c438e3"),
+                        "list_chat_conversations",
+                        java.util.List.of("bccf6462fd7a0453ad89ca798e814ec1ccd41c5bd3314be70b3069097b289c3a")),
+                 replaced.entrySet()
+                         .stream()
+                         .collect(Collectors.toMap(Map.Entry::getKey,
+                                                   entry -> entry.getValue().toList().stream().map(String::valueOf).toList())));
+    Map<String, SimpleToolDefinition> shipped = McpToolUtils.parseToolDefinitions(getClass().getResource("/ai-tool-definitions.json"))
+                                                            .stream()
+                                                            .collect(Collectors.toMap(SimpleToolDefinition::getName, tool -> tool));
+    for (Map.Entry<String, JSONArray> entry : replaced.entrySet()) {
+      SimpleToolDefinition tool = shipped.get(entry.getKey());
+      assertFalse(entry.getValue().toList().contains(McpToolUtils.definitionDigest(tool.getDescription(), tool.getInputSchema())),
+                  entry.getKey());
+    }
+    assertTrue(shipped.get("search_chat_messages")
+                      .getDescription()
+                      .contains("pass that space's chat room id as conversation_id, which list_chat_conversations returns for the space"));
+    assertTrue(shipped.get("list_chat_conversations")
+                      .getDescription()
+                      .contains("in a run limited to a space, this call with no argument returns that space's chat room"));
   }
 }
