@@ -3,7 +3,15 @@
     {
       "name": "search_chat_messages",
       "replaced_definitions": [
-        "1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a"
+        "1a7b4eed9d7114a023ba3a9edc19a099316f9c4796e5cae9f8fa543b6742f49a",
+        "3c093396c4d35e0129d788a81b2cbc9da42f3659df7432ecbd51c7cda2c438e3"
+      ]
+    },
+    {
+      "name": "list_chat_conversations",
+      "replaced_definitions": [
+        "3ae47f11c3a0085ee04c518598566cfb1b8233fb8d73147912f2c40ee41ca9cd",
+        "bccf6462fd7a0453ad89ca798e814ec1ccd41c5bd3314be70b3069097b289c3a"
       ]
     }
   ]
