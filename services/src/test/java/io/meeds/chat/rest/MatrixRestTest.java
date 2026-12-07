@@ -474,8 +474,46 @@ class MatrixRestTest {
 
   @Test
   void syncUsersAndSpaces() throws Exception {
-    ResultActions response = mockMvc.perform(get(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.APPLICATION_JSON));
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isOk());
+    verify(matrixSynchronizationService, times(1)).synchronizeUsers();
+    verify(matrixSynchronizationService, times(1)).synchronizeSpaces();
+  }
+
+  @Test
+  void syncUsersAndSpacesRefusesGet() throws Exception {
+    // A link opened from another site is a GET: it must neither start the
+    // synchronization nor be answered as a success
+    mockMvc.perform(get(REST_PATH + "/sync").with(adminUser()))
+           .andExpect(status().isMethodNotAllowed());
+    mockMvc.perform(get(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.APPLICATION_JSON))
+           .andExpect(status().isMethodNotAllowed());
+    verify(matrixSynchronizationService, never()).synchronizeUsers();
+    verify(matrixSynchronizationService, never()).synchronizeSpaces();
+  }
+
+  @Test
+  void syncUsersAndSpacesRefusesNonJsonPost() throws Exception {
+    // The content types a form of another site can send without a CORS
+    // preflight, and a request with no content type at all
+    mockMvc.perform(post(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.APPLICATION_FORM_URLENCODED))
+           .andExpect(status().isUnsupportedMediaType());
+    mockMvc.perform(post(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.MULTIPART_FORM_DATA))
+           .andExpect(status().isUnsupportedMediaType());
+    mockMvc.perform(post(REST_PATH + "/sync").with(adminUser()).contentType(MediaType.TEXT_PLAIN))
+           .andExpect(status().isUnsupportedMediaType());
+    mockMvc.perform(post(REST_PATH + "/sync").with(adminUser()))
+           .andExpect(status().isUnsupportedMediaType());
+    verify(matrixSynchronizationService, never()).synchronizeUsers();
+    verify(matrixSynchronizationService, never()).synchronizeSpaces();
+  }
+
+  @Test
+  void syncUsersAndSpacesStaysReservedToAdministrators() throws Exception {
+    mockMvc.perform(post(REST_PATH + "/sync").with(simpleUser()).contentType(MediaType.APPLICATION_JSON))
+           .andExpect(status().isForbidden());
+    verify(matrixSynchronizationService, never()).synchronizeUsers();
+    verify(matrixSynchronizationService, never()).synchronizeSpaces();
   }
 
   @Test
