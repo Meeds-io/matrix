@@ -58,20 +58,24 @@ class ChatMcpToolTest {
   @Test
   void listChatConversations() {
     List<ChatConversation> conversations = List.of(new ChatConversation());
-    when(matrixService.getUserConversations(USER, null, null, null)).thenReturn(conversations);
-    assertSame(conversations, chatMcpTool.listChatConversations(null, null, null));
-    verify(matrixService).getUserConversations(USER, null, null, null);
+    when(matrixService.getUserConversations(USER, null, null, null, null)).thenReturn(conversations);
+    assertSame(conversations, chatMcpTool.listChatConversations(null, null, null, null));
+    verify(matrixService).getUserConversations(USER, null, null, null, null);
   }
 
   /**
-   * The type, query and limit the agent passes reach the service as they are,
-   * for the current user.
+   * The type, query, limit and space the agent passes reach the service as
+   * they are, for the current user: a run limited to a space passes its space
+   * (EXO-96623).
    */
   @Test
   void listChatConversationsPassesTheFilters() {
     List<ChatConversation> conversations = List.of(new ChatConversation());
-    when(matrixService.getUserConversations(USER, "dm", "Morgan", 5)).thenReturn(conversations);
-    assertSame(conversations, chatMcpTool.listChatConversations("dm", "Morgan", 5));
+    when(matrixService.getUserConversations(USER, "dm", "Morgan", 5, null)).thenReturn(conversations);
+    assertSame(conversations, chatMcpTool.listChatConversations("dm", "Morgan", 5, null));
+    List<ChatConversation> spaceRoom = List.of(new ChatConversation());
+    when(matrixService.getUserConversations(USER, null, null, null, 12L)).thenReturn(spaceRoom);
+    assertSame(spaceRoom, chatMcpTool.listChatConversations(null, null, null, 12L));
   }
 
   @Test

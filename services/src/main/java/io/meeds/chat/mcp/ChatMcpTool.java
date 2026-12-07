@@ -61,10 +61,15 @@ public class ChatMcpTool implements McpToolPlugin {
    *          participant username, contains; every conversation when omitted
    * @param limit the maximum number of conversations to return; no maximum when
    *          omitted
+   * @param spaceId the id of a space to list only its chat room, never a
+   *          direct message; every conversation when omitted. In a run
+   *          limited to a space, the MCP server fills it with that space
+   *          (its {@code space_scope}), so a digital worker finds its space's
+   *          room with no room id given (EXO-96623)
    * @return the current user's matching conversations
    */
-  public List<ChatConversation> listChatConversations(String type, String query, Integer limit) {
-    return matrixService.getUserConversations(getCurrentUserName(), type, query, limit);
+  public List<ChatConversation> listChatConversations(String type, String query, Integer limit, Long spaceId) {
+    return matrixService.getUserConversations(getCurrentUserName(), type, query, limit, spaceId);
   }
 
   /**
