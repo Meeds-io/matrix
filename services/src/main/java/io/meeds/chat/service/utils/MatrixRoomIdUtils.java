@@ -38,6 +38,8 @@ public final class MatrixRoomIdUtils {
 
   private static final Pattern HASH_ROOM_ID_PATTERN = Pattern.compile("^![A-Za-z0-9_-]{43}$");
 
+  private static final Pattern LOCAL_PART_ROOM_ID_PATTERN = Pattern.compile("^![A-Za-z0-9_-]+$");
+
   private MatrixRoomIdUtils() {
   }
 
@@ -48,6 +50,28 @@ public final class MatrixRoomIdUtils {
    */
   public static boolean isHashRoomId(String roomId) {
     return roomId != null && HASH_ROOM_ID_PATTERN.matcher(roomId).matches();
+  }
+
+  /**
+   * Tells whether a room id handed over by a caller designates a room of this
+   * platform's Matrix server, and may be put in an admin request path as is.
+   * The id is either {@code !<localpart>:<server_name>} with this server's
+   * name, or a legacy {@code !<localpart>} (stored without its server part).
+   * A room version 12 id carries no server part, so the server it belongs to
+   * cannot be read from it: it is not accepted. Neither is an id with another
+   * server name, or a local part with a character outside URL-safe base64.
+   *
+   * @param roomId the room id to check
+   * @return true when the id is a room id of this platform's Matrix server
+   */
+  public static boolean isLocalRoomId(String roomId) {
+    String serverName = PropertyManager.getProperty(MATRIX_SERVER_NAME);
+    if (StringUtils.isBlank(roomId) || StringUtils.isBlank(serverName) || isHashRoomId(roomId)) {
+      return false;
+    }
+    String serverSuffix = ":" + serverName;
+    String localPart = roomId.endsWith(serverSuffix) ? roomId.substring(0, roomId.length() - serverSuffix.length()) : roomId;
+    return LOCAL_PART_ROOM_ID_PATTERN.matcher(localPart).matches();
   }
 
   /**

@@ -704,6 +704,97 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertNotNull(room1);
   }
 
+  /**
+   * Runs the real DAO over HSQLDB, with the stored shapes of a room id: a DM
+   * stored complete, a space room stored without its server part, a disabled
+   * space room, and a room version 12 id stored whole. A recorded id is looked
+   * up by prefix by {@code getById}, so an id equal to a recorded one, extending
+   * it or being a prefix of it is in use.
+   */
+  @Test
+  void isRoomIdInUseMatchesTheRecordedRoomsAndTheIdsThatOverlapThem() throws Exception {
+    String dmRoomId = "!isRoomIdInUseDm:matrix.exo.tn";
+    String spaceRoomLocalPart = "!isRoomIdInUseSpace";
+    String disabledRoomLocalPart = "!isRoomIdInUseDisabled";
+    String roomV12Id = "!-GWecwzq27coEHKwQSgJnr2PzFDU_Pm6opoUwNkL_s8";
+    Room dm = new Room();
+    dm.setRoomId(dmRoomId);
+    dm.setFirstParticipant("tom");
+    dm.setSecondParticipant("mary");
+    matrixService.createDirectMessagingRoom(dm);
+    matrixService.linkSpaceToMatrixRoom(987654321L, spaceRoomLocalPart, RoomStatus.ENABLED);
+    matrixService.linkSpaceToMatrixRoom(987654322L, disabledRoomLocalPart, RoomStatus.DISABLED);
+    matrixService.linkSpaceToMatrixRoom(987654323L, roomV12Id, RoomStatus.ENABLED);
+    try {
+      // a DM stored complete: in use complete and by its local part
+      assertTrue(matrixService.isRoomIdInUse(dmRoomId));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseDm"));
+      // a space room stored without its server part: in use by it and complete
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + ":matrix.exo.tn"));
+      // a disabled space room is still in use
+      assertTrue(matrixService.isRoomIdInUse(disabledRoomLocalPart));
+      assertTrue(matrixService.isRoomIdInUse(disabledRoomLocalPart + ":matrix.exo.tn"));
+      // a room version 12 id is in use whole
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id));
+
+      // an id that extends a recorded id would make the lookup of that room
+      // find two rows: a DM stored complete, a space room, a disabled one, v12
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseDmX"));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseDmX:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X"));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(disabledRoomLocalPart + "X"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id + "X"));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + ":other.server"));
+
+      // an id that is a prefix of a recorded id would be found by the lookup
+      // of its own room, together with the recorded one
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUse"));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUse:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseSpac"));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseSpac:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseD"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.substring(0, 20)));
+
+      // the lookup of a MySQL deployment matches a prefix without regard to
+      // case, so a case variant of a recorded id, extended or truncated, is in
+      // use too: the DM, the space room and the v12 id
+      assertTrue(matrixService.isRoomIdInUse(dmRoomId.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toLowerCase() + "x"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPACEX:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse("!isroomidinusespac"));
+      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPAC:matrix.exo.tn"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase()));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase() + "x"));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase().substring(0, 20)));
+      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase().substring(0, 20)));
+
+      // an id that overlaps no recorded id is free
+      assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEUNKNOWN"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown:matrix.exo.tn"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseSpaZ"));
+      assertFalse(matrixService.isRoomIdInUse(""));
+      assertFalse(matrixService.isRoomIdInUse(null));
+    } finally {
+      matrixService.deleteRoom(dmRoomId);
+      matrixService.deleteRoom(spaceRoomLocalPart);
+      matrixService.deleteRoom(disabledRoomLocalPart);
+      matrixService.deleteRoom(roomV12Id);
+    }
+    assertFalse(matrixService.isRoomIdInUse(dmRoomId));
+    assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart));
+    assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseDmX"));
+    assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUse"));
+    assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
+  }
+
   @Test
   void enableSpaceChat() throws Exception {
     Space space = getSpaceInstance(1);
