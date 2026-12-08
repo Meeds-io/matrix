@@ -518,11 +518,12 @@ public class MatrixRest implements ResourceContainer {
     return ResponseEntity.ok().body(presenceStatus);
   }
 
-  @GetMapping("sync")
+  @PostMapping(value = "sync", consumes = MediaType.APPLICATION_JSON_VALUE)
   @Secured("administrators")
-  @Operation(summary = "Get the user Identity for the provided matrix user Id", method = "GET", description = "Get the user Identity for the provided matrix user Id")
+  @Operation(summary = "Synchronize the users and spaces with Matrix", method = "POST", description = "Synchronize the users and spaces with the Matrix server. Accepts only a POST whose content type is application/json")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "404", description = "User not found"),
+      @ApiResponse(responseCode = "405", description = "The request method is not POST"),
+      @ApiResponse(responseCode = "415", description = "The content type is not application/json"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public ResponseEntity<String> syncUsersAndSpaces() {
     try {
