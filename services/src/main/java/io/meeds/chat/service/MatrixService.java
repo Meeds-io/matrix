@@ -35,6 +35,7 @@ import io.meeds.portal.navigation.model.TopbarApplication;
 import io.meeds.portal.navigation.service.NavigationConfigurationService;
 import io.meeds.social.space.template.model.SpaceTemplate;
 import io.meeds.social.space.template.model.SpaceTemplateFilter;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.social.space.template.service.SpaceTemplateService;
 import jakarta.annotation.PostConstruct;
 import lombok.Getter;
@@ -755,9 +756,8 @@ public class MatrixService {
    * @return the user Identifier
    */
   public String extractRoomId(String fullMatrixUserId) {
-    String serverName = PropertyManager.getProperty(MATRIX_SERVER_NAME);
-    if (fullMatrixUserId.startsWith("!") && fullMatrixUserId.endsWith(serverName)) {
-      return fullMatrixUserId.substring(0, fullMatrixUserId.indexOf(":"));
+    if (fullMatrixUserId.startsWith("!")) {
+      return MatrixRoomIdUtils.toStoredRoomId(fullMatrixUserId);
     }
     return fullMatrixUserId;
   }
