@@ -125,19 +125,97 @@ class ChatNotificationServiceAgentPushTest {
   }
 
   /**
-   * A direct message is decided on first: no Synapse read, no login, nothing
-   * handed over, so a worker's pusher is never held by a direct message.
+   * A direct message of two other accounts is no message of the worker's: no
+   * Synapse read, no login, nothing handed over.
+   * Mutant: the participant check dropped.
    */
   @Test
-  void directMessageIsIgnoredBeforeAnySynapseCall() throws Exception {
-    when(matrixService.getById(ROOM_ID)).thenReturn(room("!room", null));
+  void directMessageOfOtherAccountsIsIgnoredBeforeAnySynapseCall() throws Exception {
+    when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", "max", "zoe"));
 
     chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
 
     verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
-    verify(matrixService, never()).getRoomEvent(anyString(), anyString(), nullable(String.class));
+    verify(matrixService, never()).getRoomEventAsUserOrThrow(anyString(), anyString(), anyString(), any());
     verify(matrixService, never()).getAccessToken(any());
     verifyNoInteractions(listenerService);
+  }
+
+  /**
+   * A message the other participant sends in the worker's direct message is
+   * handed over as a {@code DIRECT} message with no space, without any
+   * mention, the event read as the worker, never with the administrator
+   * account, which is not in the room (EXO-97175).
+   * Mutants: the kind left SPACE, the read made as the administrator, the
+   * mention required.
+   */
+  @Test
+  void messageOfTheOtherParticipantInTheWorkersDirectMessageIsHandedOverAsDirect() throws Exception {
+    when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", "max", LOGIN));
+    when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenReturn(message("@max:matrix.exo.tn", null, null));
+
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+
+    ArgumentCaptor<ChatRoomMention> mention = ArgumentCaptor.forClass(ChatRoomMention.class);
+    verify(listenerService).broadcast(eq(AGENT_MENTIONED_EVENT), any(Room.class), mention.capture());
+    assertEquals(new ChatRoomMention(ChatRoomKind.DIRECT,
+                                     EVENT_ID,
+                                     ROOM_ID,
+                                     null,
+                                     LOGIN,
+                                     "max",
+                                     "@max:matrix.exo.tn",
+                                     "@Lea what did we decide?",
+                                     List.of(),
+                                     1700000000000L),
+                 mention.getValue());
+    verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
+    verify(spaceService, never()).isMember(any(Space.class), anyString());
+  }
+
+  /**
+   * In the worker's direct message, its own message, an edit, a sender other
+   * than the other participant, a sender with no platform account and a
+   * non-message event hand nothing over.
+   * Mutants: each of those checks dropped.
+   */
+  @Test
+  void ownMessageEditStrangerUnknownSenderAndNonMessageInTheDirectMessageHandNothingOver() throws Exception {
+    when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", LOGIN, "max"));
+    when(matrixService.findUserByMatrixIdOrThrow("@zoe:matrix.exo.tn", MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenReturn("zoe");
+    when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenReturn(message(LEA_MATRIX_ID, null, null),
+                    message("@max:matrix.exo.tn", null, "m.replace"),
+                    message("@zoe:matrix.exo.tn", null, null),
+                    message("@guest:matrix.exo.tn", null, null),
+                    null);
+
+    for (int i = 0; i < 5; i++) {
+      chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+    }
+
+    verify(matrixService, org.mockito.Mockito.times(5)).getRoomEventAsUserOrThrow(LOGIN,
+                                                                                 EVENT_ID,
+                                                                                 ROOM_ID,
+                                                                                 MatrixAgentPusherService.SYNAPSE_TIMEOUT);
+    verifyNoInteractions(listenerService);
+  }
+
+  /** A direct message whose read fails or whose hand-off fails is logged and swallowed. */
+  @Test
+  void directMessageFailuresAreSwallowed() throws Exception {
+    when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", "max", LOGIN));
+    when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenThrow(new java.io.IOException("request timed out"))
+        .thenReturn(message("@max:matrix.exo.tn", null, null));
+    doThrow(new IllegalStateException("listener failed")).when(listenerService).broadcast(anyString(), any(), any());
+
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+
+    verify(listenerService).broadcast(eq(AGENT_MENTIONED_EVENT), any(Room.class), any(ChatRoomMention.class));
   }
 
   @Test
@@ -266,6 +344,13 @@ class ChatNotificationServiceAgentPushTest {
     Room room = new Room();
     room.setRoomId(roomId);
     room.setSpaceId(spaceId);
+    return room;
+  }
+
+  private Room directRoom(String roomId, String firstParticipant, String secondParticipant) {
+    Room room = room(roomId, null);
+    room.setFirstParticipant(firstParticipant);
+    room.setSecondParticipant(secondParticipant);
     return room;
   }
 

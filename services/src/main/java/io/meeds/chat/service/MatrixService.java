@@ -106,6 +106,9 @@ public class MatrixService {
 
   public static final String             CHAT_APPLICATION_ID       = "chat";
 
+  /** Timeout of each request of a digital worker joining its direct message. */
+  public static final Duration           DIGITAL_WORKER_JOIN_TIMEOUT = Duration.ofSeconds(10);
+
   @Autowired
   private MatrixRoomStorage              matrixRoomStorage;
 
@@ -724,9 +727,11 @@ public class MatrixService {
     }
     Room matrixRoom = matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant);
     if (matrixRoom == null) {
-      return matrixRoomStorage.saveDirectMessagingRoom(directMessagingRoom.getFirstParticipant(),
-                                                       directMessagingRoom.getSecondParticipant(),
-                                                       directMessagingRoom.getRoomId());
+      Room room = matrixRoomStorage.saveDirectMessagingRoom(directMessagingRoom.getFirstParticipant(),
+                                                            directMessagingRoom.getSecondParticipant(),
+                                                            directMessagingRoom.getRoomId());
+      joinDigitalWorkersToDirectRoom(room, null);
+      return room;
     } else {
       throw new ObjectAlreadyExistsException("A direct messaging room is already created for the users %s and %s".formatted(firstParticipant,
                                                                                                                             secondParticipant));
@@ -814,7 +819,62 @@ public class MatrixService {
     }
     room = matrixRoomStorage.saveDirectMessagingRoom(userName, recipient, roomId);
     updateDirectRoomsAccountData(userName);
+    joinDigitalWorkersToDirectRoom(room, userName);
     return room;
+  }
+
+  /**
+   * Joins, each as itself, the participants of a direct message that are
+   * digital workers (accounts of a kind an add-on declares): the room is
+   * created by the other participant, which leaves the worker invited, and a
+   * worker that is only invited is neither pushed nor able to read the
+   * messages it is meant to answer. A person is never joined: that stays
+   * their own choice. Best effort: a failure is logged and the room stays as
+   * it is.
+   *
+   * @param room the direct message room just recorded
+   * @param openedBy the participant who created the room, already joined to
+   *          it, null when not known
+   */
+  public void joinDigitalWorkersToDirectRoom(Room room, String openedBy) {
+    if (room == null || room.getSpaceId() != null || StringUtils.isBlank(room.getRoomId())) {
+      return;
+    }
+    for (String participant : new String[] { room.getFirstParticipant(), room.getSecondParticipant() }) {
+      if (StringUtils.isBlank(participant) || participant.equals(openedBy) || !isDigitalWorker(participant)) {
+        continue;
+      }
+      String fullRoomId = MatrixRoomIdUtils.toFullRoomId(room.getRoomId());
+      try {
+        callAsUserOrThrow(participant, DIGITAL_WORKER_JOIN_TIMEOUT, accessToken -> {
+          matrixHttpClient.joinRoom(fullRoomId, accessToken, DIGITAL_WORKER_JOIN_TIMEOUT);
+          return null;
+        });
+        LOG.info("Digital worker {} joined its direct message {}", participant, fullRoomId);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        LOG.warn("Digital worker {} could not join its direct message {}: interrupted", participant, fullRoomId);
+      } catch (Exception e) {
+        LOG.warn("Digital worker {} could not join its direct message {}", participant, fullRoomId, e);
+      }
+    }
+  }
+
+  /**
+   * Tells whether an account is a digital worker: an account of a kind an
+   * add-on declares, read from its profile. False when it cannot be read.
+   *
+   * @param userName the login
+   * @return true for a digital worker
+   */
+  private boolean isDigitalWorker(String userName) {
+    try {
+      Identity identity = identityManager.getOrCreateUserIdentity(userName);
+      return identity != null && accountKindService.getDisplayedKind(identity) != null;
+    } catch (Exception e) {
+      LOG.debug("Account kind of {} could not be read", userName, e);
+      return false;
+    }
   }
 
   /**
@@ -1129,6 +1189,28 @@ public class MatrixService {
    */
   public MatrixMessage getRoomEventOrThrow(String eventId, String roomId, Duration timeout) throws Exception { // NOSONAR
     MatrixMessage message = matrixHttpClient.getEventById(eventId, MatrixRoomIdUtils.toFullRoomId(roomId), getMatrixAccessToken(timeout), timeout);
+    return message != null && "m.room.message".equals(message.getType()) ? message : null;
+  }
+
+  /**
+   * Reads one message event as the given user, every request bounded by
+   * {@code timeout}: the user's login, when its token is not cached yet, and
+   * the read. Used where the administrator account is not a member of the
+   * room, a direct message. Propagates every failure.
+   *
+   * @param userName the platform user reading
+   * @param eventId the event ID
+   * @param roomId the room ID, as its local part or in full
+   * @param timeout the timeout of each request
+   * @return the message, null when the event is missing or not an
+   *         {@code m.room.message}
+   * @throws Exception when the login or the read fails or times out
+   */
+  public MatrixMessage getRoomEventAsUserOrThrow(String userName, String eventId, String roomId, Duration timeout) throws Exception { // NOSONAR
+    String fullRoomId = MatrixRoomIdUtils.toFullRoomId(roomId);
+    MatrixMessage message = callAsUserOrThrow(userName,
+                                              timeout,
+                                              accessToken -> matrixHttpClient.getEventById(eventId, fullRoomId, accessToken, timeout));
     return message != null && "m.room.message".equals(message.getType()) ? message : null;
   }
 
