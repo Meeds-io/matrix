@@ -310,6 +310,33 @@ public class MatrixHttpClient {
   }
 
   /**
+   * Lists the accounts joined to a room, read through the Synapse admin API,
+   * so that the reader need not be a member of the room.
+   *
+   * @param fullRoomId the full Matrix room id
+   * @param adminAccessToken a server administrator's access token
+   * @param timeout the request timeout
+   * @return the full Matrix ids of the joined members, never null
+   * @throws MatrixUnauthorizedException when the token is rejected
+   * @throws MatrixException when Synapse answers another error
+   * @throws IOException when the request fails or times out
+   * @throws InterruptedException when the request is interrupted
+   */
+  public Set<String> getRoomMemberIds(String fullRoomId, String adminAccessToken, Duration timeout) throws IOException,
+                                                                                                    InterruptedException {
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_synapse/admin/v1/rooms/"
+        + URLEncoder.encode(fullRoomId, StandardCharsets.UTF_8) + "/members";
+    HttpResponse<String> response = sendBoundedGetRequest(url, adminAccessToken, timeout);
+    checkClientApiResponse(response, "listing the members of a room");
+    JSONArray members = new JSONObject(response.body()).optJSONArray("members");
+    Set<String> result = new HashSet<>();
+    for (int i = 0; members != null && i < members.length(); i++) {
+      result.add(members.getString(i));
+    }
+    return result;
+  }
+
+  /**
    * Lists the global push rules of the account owning the access token, every
    * kind, server defaults included.
    *

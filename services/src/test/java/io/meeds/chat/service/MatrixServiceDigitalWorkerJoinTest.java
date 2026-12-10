@@ -19,11 +19,16 @@
 package io.meeds.chat.service;
 
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ASYNC_ENABLED;
+import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -32,7 +37,9 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.time.Duration;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -49,6 +56,7 @@ import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.social.core.identity.model.Identity;
+import org.exoplatform.social.core.identity.model.Profile;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.storage.api.IdentityStorage;
 
@@ -97,6 +105,7 @@ class MatrixServiceDigitalWorkerJoinTest {
     lenient().doAnswer(invocation -> ((MatrixUserCall<Object>) invocation.getArgument(2)).call("token-of-" + invocation.getArgument(0)))
              .when(matrixService)
              .callAsUserOrThrow(anyString(), any(Duration.class), any(MatrixUserCall.class));
+    lenient().doReturn(true).when(matrixService).holdsOnlyItsParticipants(any());
     Identity mary = new Identity("mary");
     Identity worker = new Identity("eva-worker");
     lenient().when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
@@ -146,6 +155,62 @@ class MatrixServiceDigitalWorkerJoinTest {
 
     verify(matrixHttpClient).joinRoom(eq(FULL_ROOM_ID), eq("token-of-eva-worker"), any(Duration.class));
     verify(matrixHttpClient, never()).joinRoom(anyString(), eq("token-of-mary"), any(Duration.class));
+  }
+
+  /**
+   * A recorded direct message someone else is in is not joined.
+   * Mutant: the members check dropped.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRoomSomeoneElseIsInIsNotJoined() throws Exception {
+    doReturn(false).when(matrixService).holdsOnlyItsParticipants(any());
+
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("mary", "eva-worker"), "mary");
+
+    verify(matrixHttpClient, never()).joinRoom(anyString(), anyString(), any(Duration.class));
+  }
+
+  /**
+   * The members are read as the administrator and must all be one of the two
+   * participants: the asker alone (the worker still invited) or both pass; a
+   * third member, a participant with no Matrix id, a failed read or a room
+   * missing a participant fail.
+   * Mutants: a third member accepted, a failed read taken as two.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRoomHoldsOnlyItsParticipantsWhenNoOneElseIsJoined() throws Exception {
+    doCallRealMethod().when(matrixService).holdsOnlyItsParticipants(any());
+    ReflectionTestUtils.setField(matrixService, "matrixAccessToken", "admin-token");
+    Identity mary = identityManager.getOrCreateUserIdentity("mary");
+    Profile maryProfile = new Profile(mary);
+    maryProfile.setProperty(USER_MATRIX_ID, "mary");
+    mary.setProfile(maryProfile);
+    Identity worker = identityManager.getOrCreateUserIdentity("eva-worker");
+    Profile workerProfile = new Profile(worker);
+    workerProfile.setProperty(USER_MATRIX_ID, "eva-worker");
+    worker.setProfile(workerProfile);
+    String maryId = matrixService.getUserFullMatrixID("mary");
+    String workerId = matrixService.getUserFullMatrixID("eva-worker");
+    Room room = directRoom("mary", "eva-worker");
+    when(matrixHttpClient.getRoomMemberIds(eq(FULL_ROOM_ID), eq("admin-token"), any(Duration.class))).thenReturn(Set.of(maryId),
+                                                                                                                Set.of(maryId, workerId),
+                                                                                                                Set.of(maryId,
+                                                                                                                       workerId,
+                                                                                                                       matrixService.getUserFullMatrixID("zoe")));
+
+    assertTrue(matrixService.holdsOnlyItsParticipants(room));
+    assertTrue(matrixService.holdsOnlyItsParticipants(room));
+    assertFalse(matrixService.holdsOnlyItsParticipants(room));
+
+    when(matrixHttpClient.getRoomMemberIds(anyString(), anyString(), any(Duration.class))).thenThrow(new IOException("down"));
+    assertFalse(matrixService.holdsOnlyItsParticipants(room));
+    assertFalse(matrixService.holdsOnlyItsParticipants(directRoom("mary", null)));
+    workerProfile.setProperty(USER_MATRIX_ID, null);
+    assertFalse(matrixService.holdsOnlyItsParticipants(room));
   }
 
   /**
