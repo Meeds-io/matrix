@@ -25,6 +25,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -38,13 +39,19 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import org.exoplatform.commons.api.settings.SettingService;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.manager.IdentityManager;
+import org.exoplatform.social.core.storage.api.IdentityStorage;
 
 import io.meeds.chat.model.Room;
 import io.meeds.chat.service.utils.MatrixHttpClient;
 import io.meeds.chat.service.utils.MatrixUserCall;
+import io.meeds.chat.storage.MatrixRoomStorage;
 import io.meeds.social.core.identity.service.AccountKindService;
+import io.meeds.social.space.template.service.SpaceTemplateService;
 
 /**
  * A digital worker joins, as itself, the direct message a person opens with
@@ -70,10 +77,15 @@ class MatrixServiceDigitalWorkerJoinTest {
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setUp() throws Exception {
-    matrixService = spy(new MatrixService());
-    ReflectionTestUtils.setField(matrixService, "identityManager", identityManager);
+    matrixService = spy(new MatrixService(mock(MatrixRoomStorage.class),
+                                          identityManager,
+                                          mock(IdentityStorage.class),
+                                          mock(OrganizationService.class),
+                                          matrixHttpClient,
+                                          mock(CacheService.class),
+                                          mock(SettingService.class),
+                                          mock(SpaceTemplateService.class)));
     ReflectionTestUtils.setField(matrixService, "accountKindService", accountKindService);
-    ReflectionTestUtils.setField(matrixService, "matrixHttpClient", matrixHttpClient);
     lenient().doAnswer(invocation -> ((MatrixUserCall<Object>) invocation.getArgument(2)).call("token-of-" + invocation.getArgument(0)))
              .when(matrixService)
              .callAsUserOrThrow(anyString(), any(Duration.class), any(MatrixUserCall.class));
