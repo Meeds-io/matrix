@@ -1635,6 +1635,23 @@ class MatrixHttpClientTest {
     assertEquals("https://acme.com/_matrix/push/v1/notify", json.getJSONObject("data").getString("url"));
   }
 
+  /**
+   * A digital worker joins its direct message through the client API, with
+   * its own token and the room id encoded in the path (EXO-97175).
+   */
+  @Test
+  void joinRoom() throws Exception {
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenReturn(responseOK);
+
+    matrixHttpClient.joinRoom("!dm:matrix.exo.tn", accessToken, TIMEOUT);
+
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(eq("http://matrix:8008/_matrix/client/v3/rooms/%21dm%3Amatrix.exo.tn/join"),
+                                                                      eq(accessToken),
+                                                                      eq("{}"),
+                                                                      eq(TIMEOUT)));
+  }
+
   /** A pusher is deleted by setting its pair with a null kind. */
   @Test
   void deletePusher() throws Exception {
