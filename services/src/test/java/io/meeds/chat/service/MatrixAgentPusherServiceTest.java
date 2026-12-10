@@ -315,6 +315,44 @@ class MatrixAgentPusherServiceTest {
   }
 
   /**
+   * A refused join, a Synapse error answer included, neither ends the loop
+   * nor holds the cap: the rooms refused wait a day while the next turn
+   * tries the others, then are tried again (EXO-97175).
+   * Mutants: only IOException caught, the refused rooms retried at once, never
+   * retried.
+   */
+  @Test
+  void refusedDirectMessagesWaitADayAndLeaveTheCapToTheOthers() throws Exception {
+    desired();
+    when(matrixHttpClient.getPushers(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(List.of(agentPusher(service.getPushkey(LOGIN), GATEWAY)));
+    List<Room> rooms = new ArrayList<>();
+    for (int i = 0; i < 12; i++) {
+      Room room = new Room();
+      room.setRoomId("!dm" + i);
+      rooms.add(room);
+    }
+    when(matrixService.getMatrixDMRoomsOfUser(LOGIN)).thenReturn(rooms);
+    when(matrixService.isPrivateChatAllowed()).thenReturn(true);
+    String server = ":" + MatrixRoomIdUtils.toFullRoomId("!x").split(":", 2)[1];
+    when(matrixHttpClient.getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(Set.of());
+    doThrow(new MatrixException("forbidden")).when(matrixHttpClient).joinRoom(anyString(), eq(TOKEN), any());
+    Instant start = Instant.parse("2026-12-10T08:00:00Z");
+    service.clock = Clock.fixed(start, ZoneOffset.UTC);
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixHttpClient, times(MatrixAgentPusherService.MAX_ROOM_JOINS_PER_TURN)).joinRoom(anyString(), eq(TOKEN), any());
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixHttpClient).joinRoom("!dm10" + server, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient).joinRoom("!dm11" + server, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient, times(1)).joinRoom(eq("!dm0" + server), eq(TOKEN), any());
+
+    service.clock = Clock.fixed(start.plus(Duration.ofDays(1)).plusSeconds(1), ZoneOffset.UTC);
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixHttpClient, times(2)).joinRoom(eq("!dm0" + server), eq(TOKEN), any());
+  }
+
+  /**
    * Synapse 1.155.0, sent each url below as a pusher's {@code data.url},
    * refused with a 400 ({@code 'url' must have a path of
    * '/_matrix/push/v1/notify'}) the other path, the trailing slash and the
