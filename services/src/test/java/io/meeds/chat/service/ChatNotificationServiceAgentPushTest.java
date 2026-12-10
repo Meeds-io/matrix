@@ -54,6 +54,7 @@ import io.meeds.chat.constant.ChatRoomKind;
 import io.meeds.chat.model.ChatRoomMention;
 import io.meeds.chat.model.MatrixMessage;
 import io.meeds.chat.model.Room;
+import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.pwa.service.PwaNotificationService;
 import io.meeds.social.core.identity.service.AccountKindService;
 
@@ -172,6 +173,30 @@ class ChatNotificationServiceAgentPushTest {
                  mention.getValue());
     verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
     verify(spaceService, never()).isMember(any(Space.class), anyString());
+  }
+
+  /**
+   * While private chat is switched off, or its setting cannot be read, a
+   * member's direct message to the worker is not read nor handed over; it is
+   * when the switch is on (EXO-97175, PO rule).
+   * Mutants: the switch not read, a failed read taken as on.
+   */
+  @Test
+  void directMessageIsHandedOverOnlyWhilePrivateChatIsAllowed() throws Exception {
+    when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", "max", LOGIN));
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, false, true, List.of()))
+                                          .thenThrow(new IllegalStateException("settings down"))
+                                          .thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenReturn(message("@max:matrix.exo.tn", null, null));
+
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+    verify(matrixService, never()).getRoomEventAsUserOrThrow(anyString(), anyString(), anyString(), any());
+    verify(listenerService, never()).broadcast(eq(AGENT_MENTIONED_EVENT), any(Room.class), any(ChatRoomMention.class));
+
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+    verify(listenerService).broadcast(eq(AGENT_MENTIONED_EVENT), any(Room.class), any(ChatRoomMention.class));
   }
 
   /**

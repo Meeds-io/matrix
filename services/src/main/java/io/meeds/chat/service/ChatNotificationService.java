@@ -25,6 +25,7 @@ import org.exoplatform.services.listener.ListenerService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.meeds.chat.model.MatrixMessage;
 import io.meeds.chat.model.Room;
+import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.pwa.model.PwaDirectNotificationBuilder;
@@ -468,6 +469,23 @@ public class ChatNotificationService {
   }
 
   /**
+   * Tells whether the platform allows private chat between users, read from
+   * the stored chat settings: a worker answers its direct messages only while
+   * it does. False when the settings cannot be read.
+   *
+   * @return true when private chat is allowed
+   */
+  private boolean isPrivateChatAllowed() {
+    try {
+      ChatSettingsEntity chatSettings = matrixService.loadChatSettings();
+      return chatSettings == null || chatSettings.isPrivateRoomsEnabled();
+    } catch (Exception e) {
+      LOG.warn("Chat settings could not be read, a worker direct message is not handed over", e);
+      return false;
+    }
+  }
+
+  /**
    * Hands over, as the {@code matrix.agent.mentioned} event of kind
    * {@link ChatRoomKind#DIRECT}, a message the other participant of a worker's
    * direct message sent in it: every such message is meant for the worker, so
@@ -483,6 +501,10 @@ public class ChatNotificationService {
    * @param room the direct message room, the worker one of its participants
    */
   private void onAgentDirectMessage(String eventId, String roomId, String login, Room room) {
+    if (!isPrivateChatAllowed()) {
+      LOG.debug("Worker direct message push for {} in {}: private chat is switched off, ignored", login, roomId);
+      return;
+    }
     MatrixMessage message;
     try {
       message = matrixService.getRoomEventAsUserOrThrow(login, eventId, roomId, MatrixAgentPusherService.SYNAPSE_TIMEOUT);
