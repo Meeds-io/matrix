@@ -69,9 +69,11 @@ import jakarta.annotation.PreDestroy;
 /**
  * Registers, as the account itself, a notify-only Matrix pusher for every
  * account of a kind an add-on declares (a digital worker), and keeps that
- * account's push rules down to the mentions of the account, so that Synapse
- * pushes to the platform the mentions of a worker that never opens a
- * browser. The server defaults it leaves alone still notify an invitation
+ * account's push rules down to the mentions of the account and the messages
+ * of its direct messages ({@code .m.rule.room_one_to_one}), so that Synapse
+ * pushes them to the platform for a worker that never opens a browser. A room
+ * of a space with two joined members matches the direct-message rule too: the
+ * push gateway then hands over only a mention. The server defaults it leaves alone still notify an invitation
  * ({@code .m.rule.invite_for_me}) and a room upgrade
  * ({@code .m.rule.tombstone}); the push gateway drops both, since neither is
  * a message.
@@ -112,6 +114,14 @@ public class MatrixAgentPusherService {
 
   /** The legacy content rule matching the account's user name in a message body. */
   public static final String        MANAGED_CONTENT_RULE          = ".m.rule.contains_user_name";
+
+  /**
+   * The server-default rules a worker keeps enabled: a message in a room of two
+   * joined members, its direct messages, each of which is meant for it. An
+   * account disabled it before workers answered direct messages: the
+   * reconciliation enables it again.
+   */
+  public static final Set<String>   KEPT_ENABLED_RULES            = Set.of(".m.rule.room_one_to_one");
 
   /** The rules never touched: the mention that triggers a worker, and room invitations. */
   public static final Set<String>   UNMANAGED_RULES               = Set.of(".m.rule.is_user_mention", ".m.rule.invite_for_me");
@@ -390,13 +400,14 @@ public class MatrixAgentPusherService {
    * worker's account: every server-default underride rule that notifies, the
    * legacy name-match and room-mention overrides, and the legacy user-name
    * content rule. The trigger, {@code .m.rule.is_user_mention}, the
-   * invitation rule and any rule the account defined are never managed.
+   * invitation rule, the rules of {@link #KEPT_ENABLED_RULES} and any rule the
+   * account defined are never managed.
    *
    * @param rule the rule
    * @return true when the rule is managed
    */
   public static boolean isManagedRule(MatrixPushRule rule) {
-    if (!rule.isServerDefault() || UNMANAGED_RULES.contains(rule.ruleId())) {
+    if (!rule.isServerDefault() || UNMANAGED_RULES.contains(rule.ruleId()) || KEPT_ENABLED_RULES.contains(rule.ruleId())) {
       return false;
     }
     return switch (rule.kind()) {
@@ -618,7 +629,9 @@ public class MatrixAgentPusherService {
   }
 
   /**
-   * Sets the managed push rules of an account found in the other state.
+   * Sets the managed push rules of an account found in the other state. When
+   * they are disabled, the rules of {@link #KEPT_ENABLED_RULES} found disabled
+   * are enabled in the same turn, within the same cap.
    *
    * @param login the platform login
    * @param enabled the state to set
@@ -628,10 +641,15 @@ public class MatrixAgentPusherService {
   private void updateManagedRules(String login, boolean enabled, String accessToken) throws Exception { // NOSONAR
     List<MatrixPushRule> toUpdate = matrixHttpClient.getPushRules(accessToken, SYNAPSE_TIMEOUT)
                                                     .stream()
-                                                    .filter(rule -> isManagedRule(rule) && rule.enabled() != enabled)
+                                                    .filter(rule -> isManagedRule(rule) && rule.enabled() != enabled
+                                                        || !enabled && isKeptEnabledRule(rule) && !rule.enabled())
                                                     .toList();
     for (MatrixPushRule rule : toUpdate.subList(0, Math.min(toUpdate.size(), MAX_RULE_UPDATES_PER_TURN))) {
-      matrixHttpClient.setPushRuleEnabled(rule.kind(), rule.ruleId(), enabled, accessToken, SYNAPSE_TIMEOUT);
+      matrixHttpClient.setPushRuleEnabled(rule.kind(),
+                                          rule.ruleId(),
+                                          isKeptEnabledRule(rule) || enabled,
+                                          accessToken,
+                                          SYNAPSE_TIMEOUT);
     }
     if (toUpdate.size() > MAX_RULE_UPDATES_PER_TURN) {
       LOG.info("{} more push rules of the account {} are {} at the next turn",
@@ -639,6 +657,16 @@ public class MatrixAgentPusherService {
                login,
                enabled ? "enabled" : "disabled");
     }
+  }
+
+  /**
+   * Tells whether a rule is a server default a worker keeps enabled.
+   *
+   * @param rule the rule
+   * @return true for a rule of {@link #KEPT_ENABLED_RULES}
+   */
+  public static boolean isKeptEnabledRule(MatrixPushRule rule) {
+    return rule.isServerDefault() && KEPT_ENABLED_RULES.contains(rule.ruleId());
   }
 
   /**

@@ -19,16 +19,16 @@
 package io.meeds.chat.constant;
 
 /**
- * The kind of chat room a digital worker's mention came from, in the
- * {@code matrix.agent.mentioned} event. Only {@link #SPACE} is sent today: a
- * worker ignores direct messages, and a consumer refuses a kind it does not
- * know.
+ * The kind of chat room a digital worker's message came from, in the
+ * {@code matrix.agent.mentioned} event: a mention in the room of a space, or a
+ * message of the other participant of one of its direct messages, which needs
+ * no mention (EXO-97175). A consumer refuses a kind it does not know.
  */
 public enum ChatRoomKind {
 
   /** The room of a space. */
   SPACE,
 
-  /** A direct message between two accounts. */
+  /** A direct message between the worker and one other account; the event carries no space. */
   DIRECT
 }

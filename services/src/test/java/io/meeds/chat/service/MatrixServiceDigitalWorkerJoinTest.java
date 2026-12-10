@@ -1,0 +1,159 @@
+/*
+ * This file is part of the Meeds project (https://meeds.io/).
+ *
+ * Copyright (C) 2026 Meeds Association contact@meeds.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ */
+package io.meeds.chat.service;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import org.exoplatform.social.core.identity.model.Identity;
+import org.exoplatform.social.core.manager.IdentityManager;
+
+import io.meeds.chat.model.Room;
+import io.meeds.chat.service.utils.MatrixHttpClient;
+import io.meeds.chat.service.utils.MatrixUserCall;
+import io.meeds.social.core.identity.service.AccountKindService;
+
+/**
+ * A digital worker joins, as itself, the direct message a person opens with
+ * it, since an invited worker is neither pushed nor able to read the room; a
+ * person is never joined on anyone's behalf (EXO-97175).
+ */
+@ExtendWith(MockitoExtension.class)
+class MatrixServiceDigitalWorkerJoinTest {
+
+  private static final String FULL_ROOM_ID = "!dm:matrix.exo.tn";
+
+  @Mock
+  private IdentityManager     identityManager;
+
+  @Mock
+  private AccountKindService  accountKindService;
+
+  @Mock
+  private MatrixHttpClient    matrixHttpClient;
+
+  private MatrixService       matrixService;
+
+  @BeforeEach
+  @SuppressWarnings("unchecked")
+  void setUp() throws Exception {
+    matrixService = spy(new MatrixService());
+    ReflectionTestUtils.setField(matrixService, "identityManager", identityManager);
+    ReflectionTestUtils.setField(matrixService, "accountKindService", accountKindService);
+    ReflectionTestUtils.setField(matrixService, "matrixHttpClient", matrixHttpClient);
+    lenient().doAnswer(invocation -> ((MatrixUserCall<Object>) invocation.getArgument(2)).call("token-of-" + invocation.getArgument(0)))
+             .when(matrixService)
+             .callAsUserOrThrow(anyString(), any(Duration.class), any(MatrixUserCall.class));
+    Identity mary = new Identity("mary");
+    Identity worker = new Identity("eva-worker");
+    lenient().when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
+    lenient().when(identityManager.getOrCreateUserIdentity("eva-worker")).thenReturn(worker);
+    lenient().when(accountKindService.getDisplayedKind(worker)).thenReturn("digitalWorker");
+  }
+
+  /**
+   * Only the worker joins, with its own token; the person who opened the room
+   * is not joined again.
+   * Mutants: the worker check dropped (the person joined too) or the join
+   * removed.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theWorkerJoinsAsItselfAndThePersonIsLeftAlone() throws Exception {
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("mary", "eva-worker"), "mary");
+
+    verify(matrixHttpClient).joinRoom(eq(FULL_ROOM_ID), eq("token-of-eva-worker"), any(Duration.class));
+    verify(matrixHttpClient, never()).joinRoom(anyString(), eq("token-of-mary"), any(Duration.class));
+  }
+
+  /**
+   * Two persons, a space room, a room with no id and a worker whose kind
+   * cannot be read join nobody.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void personsSpaceRoomsAndUnreadableKindsJoinNobody() throws Exception {
+    when(identityManager.getOrCreateUserIdentity("zoe")).thenThrow(new IllegalStateException("unreadable"));
+    Room spaceRoom = directRoom("mary", "eva-worker");
+    spaceRoom.setSpaceId(12L);
+    Room noId = directRoom("mary", "eva-worker");
+    noId.setRoomId(null);
+
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("mary", "zoe"), null);
+    matrixService.joinDigitalWorkersToDirectRoom(spaceRoom, null);
+    matrixService.joinDigitalWorkersToDirectRoom(noId, null);
+    matrixService.joinDigitalWorkersToDirectRoom(null, null);
+
+    verify(matrixHttpClient, never()).joinRoom(anyString(), anyString(), any(Duration.class));
+  }
+
+  /**
+   * A worker that opened the room itself is already joined to it: no join.
+   * Mutant: the opener check dropped.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aWorkerThatOpenedTheRoomIsNotJoinedAgain() throws Exception {
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("eva-worker", "mary"), "eva-worker");
+
+    verify(matrixHttpClient, never()).joinRoom(anyString(), anyString(), any(Duration.class));
+  }
+
+  /**
+   * A join Synapse refuses is logged and swallowed: the room stays recorded.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aRefusedJoinIsSwallowed() throws Exception {
+    doThrow(new java.io.IOException("refused")).when(matrixHttpClient).joinRoom(anyString(), anyString(), any(Duration.class));
+
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("eva-worker", "mary"), null);
+
+    verify(matrixHttpClient).joinRoom(eq(FULL_ROOM_ID), eq("token-of-eva-worker"), any(Duration.class));
+  }
+
+  private Room directRoom(String firstParticipant, String secondParticipant) {
+    Room room = new Room();
+    room.setRoomId(FULL_ROOM_ID);
+    room.setFirstParticipant(firstParticipant);
+    room.setSecondParticipant(secondParticipant);
+    return room;
+  }
+}
