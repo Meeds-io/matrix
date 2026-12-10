@@ -230,12 +230,11 @@ class MatrixServiceDigitalWorkerJoinTest {
     worker.setProfile(workerProfile);
     String maryId = matrixService.getUserFullMatrixID("mary");
     String workerId = matrixService.getUserFullMatrixID("eva-worker");
+    String zoeId = matrixService.getUserFullMatrixID("zoe");
     Room room = directRoom("mary", "eva-worker");
     when(matrixHttpClient.getRoomMemberIds(eq(FULL_ROOM_ID), eq("admin-token"), any(Duration.class))).thenReturn(Set.of(maryId),
                                                                                                                 Set.of(maryId, workerId),
-                                                                                                                Set.of(maryId,
-                                                                                                                       workerId,
-                                                                                                                       matrixService.getUserFullMatrixID("zoe")));
+                                                                                                                Set.of(maryId, workerId, zoeId));
 
     assertTrue(matrixService.holdsOnlyItsParticipants(room));
     assertTrue(matrixService.holdsOnlyItsParticipants(room));
