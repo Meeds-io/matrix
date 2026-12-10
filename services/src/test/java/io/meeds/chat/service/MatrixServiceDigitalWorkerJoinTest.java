@@ -18,6 +18,8 @@
  */
 package io.meeds.chat.service;
 
+import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ASYNC_ENABLED;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -31,7 +33,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +45,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.commons.api.settings.SettingService;
+import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.social.core.identity.model.Identity;
@@ -74,6 +80,8 @@ class MatrixServiceDigitalWorkerJoinTest {
 
   private MatrixService       matrixService;
 
+  private String              previousAsync;
+
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setUp() throws Exception {
@@ -94,6 +102,34 @@ class MatrixServiceDigitalWorkerJoinTest {
     lenient().when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
     lenient().when(identityManager.getOrCreateUserIdentity("eva-worker")).thenReturn(worker);
     lenient().when(accountKindService.getDisplayedKind(worker)).thenReturn("digitalWorker");
+    previousAsync = PropertyManager.getProperty(MATRIX_ASYNC_ENABLED);
+    PropertyManager.setProperty(MATRIX_ASYNC_ENABLED, "false");
+  }
+
+  @AfterEach
+  void restoreAsync() {
+    PropertyManager.setProperty(MATRIX_ASYNC_ENABLED, previousAsync == null ? "true" : previousAsync);
+  }
+
+  /**
+   * The join runs on its own thread, so the request recording the room never
+   * waits on the worker's login and join.
+   * Mutant: the join run on the calling thread.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theJoinRunsOffTheRequestThread() throws Exception {
+    PropertyManager.setProperty(MATRIX_ASYNC_ENABLED, "true");
+    CompletableFuture<String> joinThread = new CompletableFuture<>();
+    doAnswer(invocation -> {
+      joinThread.complete(Thread.currentThread().getName());
+      return null;
+    }).when(matrixHttpClient).joinRoom(anyString(), anyString(), any(Duration.class));
+
+    matrixService.joinDigitalWorkersToDirectRoom(directRoom("mary", "eva-worker"), "mary");
+
+    assertEquals("Digital worker direct message join Thread", joinThread.get(10, TimeUnit.SECONDS));
   }
 
   /**
