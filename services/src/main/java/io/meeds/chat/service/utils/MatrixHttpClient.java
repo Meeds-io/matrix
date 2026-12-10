@@ -289,6 +289,27 @@ public class MatrixHttpClient {
   }
 
   /**
+   * Reads the ids of the rooms the token's account has joined.
+   *
+   * @param accessToken the account's access token
+   * @param timeout the bound of the request
+   * @return the full ids of the joined rooms
+   * @throws IOException when the request fails or times out
+   * @throws InterruptedException when the request is interrupted
+   */
+  public Set<String> getJoinedRoomIds(String accessToken, Duration timeout) throws IOException, InterruptedException {
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/joined_rooms";
+    HttpResponse<String> response = sendBoundedGetRequest(url, accessToken, timeout);
+    checkClientApiResponse(response, "listing the joined rooms");
+    JSONArray rooms = new JSONObject(response.body()).optJSONArray("joined_rooms");
+    Set<String> result = new HashSet<>();
+    for (int i = 0; rooms != null && i < rooms.length(); i++) {
+      result.add(rooms.getString(i));
+    }
+    return result;
+  }
+
+  /**
    * Lists the global push rules of the account owning the access token, every
    * kind, server defaults included.
    *

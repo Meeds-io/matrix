@@ -23,6 +23,7 @@ import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_AGENTS_PUSH_GAT
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_JWT_SECRET;
 import static io.meeds.chat.service.utils.MatrixConstants.PUSH_GATEWAY_PATH;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -59,7 +60,9 @@ import org.exoplatform.services.organization.UserStatus;
 import io.meeds.chat.model.AgentPusherTurn;
 import io.meeds.chat.model.MatrixPushRule;
 import io.meeds.chat.model.MatrixPusher;
+import io.meeds.chat.model.Room;
 import io.meeds.chat.service.utils.MatrixHttpClient;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.common.ContainerTransactional;
 import io.meeds.social.core.identity.plugin.AccountKindPlugin;
 import io.meeds.social.core.identity.service.AccountKindService;
@@ -99,6 +102,9 @@ public class MatrixAgentPusherService {
 
   /** Most push rules changed in one turn; the rest go at the next one. */
   public static final int           MAX_RULE_UPDATES_PER_TURN     = 10;
+
+  /** The most direct messages a worker joins in one turn. */
+  public static final int           MAX_ROOM_JOINS_PER_TURN       = 10;
 
   /** Most queued turns of accounts wanting a pusher; the scheduled job catches up the others. */
   public static final int           MAX_PENDING_DESIRED_TURNS     = 1000;
@@ -478,7 +484,10 @@ public class MatrixAgentPusherService {
    * <li>only then, every other pusher of the worker application is deleted, at
    * most {@link #MAX_PUSHER_DELETES_PER_TURN};</li>
    * <li>every enabled managed rule is disabled, at most
-   * {@link #MAX_RULE_UPDATES_PER_TURN}.</li>
+   * {@link #MAX_RULE_UPDATES_PER_TURN};</li>
+   * <li>the worker joins the direct messages recorded for it that it has not
+   * joined, at most {@link #MAX_ROOM_JOINS_PER_TURN}, while private chat is
+   * allowed.</li>
    * </ol>
    * Every failure is logged and leaves the rest to the next turn.
    * <p>
@@ -515,6 +524,7 @@ public class MatrixAgentPusherService {
       matrixService.callAsUserOrThrow(login, matrixId, SYNAPSE_TIMEOUT, accessToken -> {
         reconcilePushers(login, gatewayUrl, accessToken);
         updateManagedRules(login, false, accessToken);
+        joinDirectRooms(login, accessToken);
         return null;
       });
     } catch (Exception e) {
@@ -656,6 +666,41 @@ public class MatrixAgentPusherService {
                toUpdate.size() - MAX_RULE_UPDATES_PER_TURN,
                login,
                enabled ? "enabled" : "disabled");
+    }
+  }
+
+  /**
+   * Joins the worker, as itself, to the direct messages recorded for it that
+   * it has not joined: a person opened them, which leaves the worker invited,
+   * and the join made when the room was recorded may have failed or predate
+   * this turn's code. Nothing is read when the worker has no direct message
+   * or private chat is switched off; a failed join is retried at the next
+   * turn.
+   *
+   * @param login the worker's login
+   * @param accessToken the worker's access token
+   * @throws Exception when the joined rooms cannot be read
+   */
+  private void joinDirectRooms(String login, String accessToken) throws Exception { // NOSONAR
+    List<Room> rooms = matrixService.getMatrixDMRoomsOfUser(login);
+    if (rooms == null || rooms.isEmpty() || !matrixService.isPrivateChatAllowed()) {
+      return;
+    }
+    Set<String> joined = matrixHttpClient.getJoinedRoomIds(accessToken, SYNAPSE_TIMEOUT);
+    List<String> toJoin = rooms.stream()
+                               .map(Room::getRoomId)
+                               .filter(StringUtils::isNotBlank)
+                               .map(MatrixRoomIdUtils::toFullRoomId)
+                               .filter(roomId -> !joined.contains(roomId))
+                               .distinct()
+                               .toList();
+    for (String roomId : toJoin.subList(0, Math.min(toJoin.size(), MAX_ROOM_JOINS_PER_TURN))) {
+      try {
+        matrixHttpClient.joinRoom(roomId, accessToken, SYNAPSE_TIMEOUT);
+        LOG.info("Digital worker {} joined its direct message {}", login, roomId);
+      } catch (IOException e) {
+        LOG.warn("Digital worker {} could not join its direct message {}, retried at the next turn", login, roomId, e);
+      }
     }
   }
 
