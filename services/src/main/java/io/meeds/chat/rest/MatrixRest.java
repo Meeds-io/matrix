@@ -181,7 +181,7 @@ public class MatrixRest implements ResourceContainer {
   @Operation(summary = "Gets or creates the Matrix room for the direct messaging", method = "POST", description = "Gets or creates the Matrix room for the direct messaging")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
-      @ApiResponse(responseCode = "403", description = "Private rooms are deactivated"),
+      @ApiResponse(responseCode = "403", description = "Private rooms are deactivated, or the caller is not one of the participants"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public RoomEntity createDirectMessagingRoom(HttpServletRequest request,
                                               @RequestBody(description = "Matrix object to create", required = true)
@@ -190,11 +190,15 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isBlank(room.getFirstParticipant()) || StringUtils.isBlank(room.getSecondParticipant())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the ids of the participants should not be null");
     }
+    String currentUserName = request.getRemoteUser();
+    if (!StringUtils.equals(currentUserName, room.getFirstParticipant())
+        && !StringUtils.equals(currentUserName, room.getSecondParticipant())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can record a direct messaging room");
+    }
     if (!this.matrixService.loadChatSettings().isPrivateRoomsEnabled()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chat private rooms are deactivated in the system");
     }
     try {
-      String currentUserName = request.getRemoteUser();
       return buildRoomEntityFromRoom(matrixService.createDirectMessagingRoom(room), currentUserName);
     } catch (ObjectAlreadyExistsException objectAlreadyExists) {
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, objectAlreadyExists.getMessage());
