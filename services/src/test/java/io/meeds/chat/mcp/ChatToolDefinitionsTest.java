@@ -51,8 +51,9 @@ import io.meeds.mcp.server.util.McpToolUtils;
  * the space, and searched in through that id (a search across all the user's
  * conversations names no room, so the space scope refuses it); the listing
  * answers the space's own room, its space argument filled with the run's space
- * (EXO-96623); nothing lists the user's other conversations, or messages a user
- * by username.
+ * (EXO-96623); nothing lists the user's other conversations. A direct
+ * message goes only to a member of the run's space, the username tied to the
+ * space by the space_member resolver (EXO-97175).
  */
 class ChatToolDefinitionsTest {
 
@@ -102,9 +103,16 @@ class ChatToolDefinitionsTest {
     assertEquals("[\"username\",\"text\"]",
                  tools.get("send_direct_message").getJSONObject("input_schema").getJSONArray("required").toString());
 
-    for (String unscoped : new String[] { "get_unread_chat_messages", "send_direct_message" }) {
-      assertFalse(tools.get(unscoped).has("space_scope"), unscoped);
-    }
+    assertFalse(tools.get("get_unread_chat_messages").has("space_scope"));
+
+    JSONObject direct = tools.get("send_direct_message").getJSONObject("space_scope");
+    assertEquals("username", direct.getString("object_arg"));
+    assertEquals("space_member", direct.getString("resolver"));
+    assertEquals("username", direct.getString("id_format"));
+    assertEquals("[\"text\"]", direct.getJSONArray("allowed_args").toString());
+    assertEquals("member", direct.getString("space_role"));
+    assertFalse(direct.has("space_arg"));
+    assertFalse(direct.has("space_admin"));
   }
 
   /**
@@ -136,7 +144,7 @@ class ChatToolDefinitionsTest {
         }
       }
     }
-    assertEquals(Map.of("send_chat_message", "member"), roles);
+    assertEquals(Map.of("send_chat_message", "member", "send_direct_message", "member"), roles);
   }
 
   /**

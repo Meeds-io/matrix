@@ -246,6 +246,28 @@ public class MatrixHttpClient {
   }
 
   /**
+   * Joins the account owning the access token to a room it is invited to, or
+   * already a member of, through the client API
+   * ({@code POST /_matrix/client/v3/rooms/{roomId}/join}).
+   *
+   * @param fullRoomId the full room id
+   * @param accessToken the joining account's access token
+   * @param timeout the request timeout
+   * @throws MatrixUnauthorizedException when the token is rejected
+   * @throws MatrixException when Synapse answers another error
+   * @throws IOException when the request fails or times out
+   * @throws InterruptedException when the request is interrupted
+   */
+  public void joinRoom(String fullRoomId, String accessToken, Duration timeout) throws IOException, InterruptedException {
+    if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
+      throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
+    }
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/"
+        + URLEncoder.encode(fullRoomId, StandardCharsets.UTF_8) + "/join";
+    checkClientApiResponse(sendBoundedPostRequest(url, accessToken, "{}", timeout), "joining a room");
+  }
+
+  /**
    * Deletes a pusher of the account owning the access token: the client API
    * deletes a pusher by setting its pair ({@code appId}, {@code pushkey}) with
    * a null kind.
