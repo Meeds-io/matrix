@@ -177,7 +177,8 @@ class MatrixServiceDigitalWorkerJoinTest {
    * participants: the asker alone (the worker still invited) or both pass; a
    * third member, a participant with no Matrix id, a failed read or a room
    * missing a participant fail.
-   * Mutants: a third member accepted, a failed read taken as two.
+   * Mutants: a third member accepted, a failed read taken as two, the
+   * participant or Matrix id guards dropped.
    *
    * @throws Exception never
    */
@@ -206,10 +207,15 @@ class MatrixServiceDigitalWorkerJoinTest {
     assertTrue(matrixService.holdsOnlyItsParticipants(room));
     assertFalse(matrixService.holdsOnlyItsParticipants(room));
 
-    when(matrixHttpClient.getRoomMemberIds(anyString(), anyString(), any(Duration.class))).thenThrow(new IOException("down"));
-    assertFalse(matrixService.holdsOnlyItsParticipants(room));
+    // the members would pass: the room missing a participant, then the worker with no Matrix id, fail on their own
+    when(matrixHttpClient.getRoomMemberIds(anyString(), anyString(), any(Duration.class))).thenReturn(Set.of(maryId));
     assertFalse(matrixService.holdsOnlyItsParticipants(directRoom("mary", null)));
     workerProfile.setProperty(USER_MATRIX_ID, null);
+    assertFalse(matrixService.holdsOnlyItsParticipants(room));
+    workerProfile.setProperty(USER_MATRIX_ID, "eva-worker");
+    assertTrue(matrixService.holdsOnlyItsParticipants(room));
+
+    when(matrixHttpClient.getRoomMemberIds(anyString(), anyString(), any(Duration.class))).thenThrow(new IOException("down"));
     assertFalse(matrixService.holdsOnlyItsParticipants(room));
   }
 
