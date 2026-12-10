@@ -1667,7 +1667,11 @@ class MatrixHttpClientTest {
   /**
    * The members of a room are read through the admin API, which needs no
    * membership; an answer with none gives an empty set, a refused read
-   * throws (EXO-97175).
+   * throws (EXO-97175). The body has the shape Synapse 1.155.0 answers
+   * ({@code RoomMembersRestServlet.on_GET}: {@code members}, the accounts
+   * whose membership is {@code join}, and {@code total}; 404 for an unknown
+   * room), read in the source of the {@code matrixdotorg/synapse:v1.155.0}
+   * image.
    *
    * @throws Exception never
    */
