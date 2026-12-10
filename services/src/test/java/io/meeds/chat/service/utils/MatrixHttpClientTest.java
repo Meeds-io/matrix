@@ -1677,6 +1677,27 @@ class MatrixHttpClientTest {
                                                                       eq(TIMEOUT)));
   }
 
+  /**
+   * A refused join carries the status Synapse answered: a 503 or a 429 is
+   * transient, a 403 is not (EXO-97175).
+   * Mutant: the exception built without its status.
+   */
+  @Test
+  void aRefusedJoinCarriesItsStatus() {
+    for (int status : new int[] { 503, 429, 403 }) {
+      HttpResponse refused = mock(HttpResponse.class);
+      when(refused.statusCode()).thenReturn(status);
+      when(refused.body()).thenReturn("{\"errcode\":\"M_UNKNOWN\"}");
+      MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                        .thenReturn(refused);
+
+      MatrixException error = assertThrows(MatrixException.class,
+                                           () -> matrixHttpClient.joinRoom("!dm:matrix.exo.tn", accessToken, TIMEOUT));
+      assertEquals(status, error.getStatusCode());
+      assertEquals(status != 403, error.isTransient());
+    }
+  }
+
   /** A pusher is deleted by setting its pair with a null kind. */
   @Test
   void deletePusher() throws Exception {
