@@ -739,6 +739,18 @@ public class MatrixService {
   }
 
   /**
+   * Tells whether the platform allows private chat between users, from the
+   * stored chat settings; allowed when no settings are stored, as
+   * {@link #getOrCreateDirectMessagingRoom} reads them.
+   *
+   * @return true when private chat is allowed
+   */
+  public boolean isPrivateChatAllowed() {
+    ChatSettingsEntity chatSettings = loadChatSettings();
+    return chatSettings == null || chatSettings.isPrivateRoomsEnabled();
+  }
+
+  /**
    * Returns the direct messaging room between a user and another one, and
    * creates it when it does not exist yet, as the web chat does: the room is
    * created on Matrix as the user, the other participant invited, then it is
@@ -829,8 +841,9 @@ public class MatrixService {
    * created by the other participant, which leaves the worker invited, and a
    * worker that is only invited is neither pushed nor able to read the
    * messages it is meant to answer. A person is never joined: that stays
-   * their own choice. Best effort: a failure is logged and the room stays as
-   * it is.
+   * their own choice. Runs on a background thread, so the request recording
+   * the room never waits on it; best effort: a failure is logged, and the
+   * pusher's reconcile turn joins the room later.
    *
    * @param room the direct message room just recorded
    * @param openedBy the participant who created the room, already joined to
@@ -840,6 +853,17 @@ public class MatrixService {
     if (room == null || room.getSpaceId() != null || StringUtils.isBlank(room.getRoomId())) {
       return;
     }
+    AsyncTaskUtils.runAsync("Digital worker direct message join Thread", () -> joinDigitalWorkers(room, openedBy));
+  }
+
+  /**
+   * Joins the digital worker participants of a direct message, each as
+   * itself, on the calling thread.
+   *
+   * @param room the direct message room
+   * @param openedBy the participant who created the room, null when not known
+   */
+  private void joinDigitalWorkers(Room room, String openedBy) {
     for (String participant : new String[] { room.getFirstParticipant(), room.getSecondParticipant() }) {
       if (StringUtils.isBlank(participant) || participant.equals(openedBy) || !isDigitalWorker(participant)) {
         continue;

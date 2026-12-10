@@ -1639,6 +1639,31 @@ class MatrixHttpClientTest {
    * A digital worker joins its direct message through the client API, with
    * its own token and the room id encoded in the path (EXO-97175).
    */
+  /**
+   * The joined rooms are read from the account's joined_rooms list, empty when
+   * the answer carries none, and a refused read throws (EXO-97175).
+   */
+  @Test
+  void getJoinedRoomIds() throws Exception {
+    HttpResponse listed = mock(HttpResponse.class);
+    when(listed.statusCode()).thenReturn(200);
+    when(listed.body()).thenReturn("{\"joined_rooms\":[\"!a:matrix.exo.tn\",\"!b:matrix.exo.tn\"]}", "{}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), eq(TIMEOUT))).thenReturn(listed);
+
+    assertEquals(Set.of("!a:matrix.exo.tn", "!b:matrix.exo.tn"), matrixHttpClient.getJoinedRoomIds(accessToken, TIMEOUT));
+    assertEquals(Set.of(), matrixHttpClient.getJoinedRoomIds(accessToken, TIMEOUT));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(eq("http://matrix:8008/_matrix/client/v3/joined_rooms"),
+                                                                     eq(accessToken),
+                                                                     eq(TIMEOUT)),
+                              times(2));
+
+    HttpResponse refused = mock(HttpResponse.class);
+    when(refused.statusCode()).thenReturn(403);
+    when(refused.body()).thenReturn("{\"errcode\":\"M_FORBIDDEN\"}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), eq(TIMEOUT))).thenReturn(refused);
+    assertThrows(Exception.class, () -> matrixHttpClient.getJoinedRoomIds(accessToken, TIMEOUT));
+  }
+
   @Test
   void joinRoom() throws Exception {
     MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
