@@ -127,6 +127,7 @@ class MatrixAgentPusherServiceTest {
     lenient().doAnswer(invocation -> invocation.<MatrixUserCall<?>> getArgument(3).call(TOKEN))
              .when(matrixService)
              .callAsUserOrThrow(anyString(), any(), eq(SYNAPSE_TIMEOUT), any());
+    lenient().when(matrixService.holdsOnlyItsParticipants(any())).thenReturn(true);
   }
 
   @AfterEach
@@ -312,6 +313,41 @@ class MatrixAgentPusherServiceTest {
     service.reconcileTurn(LOGIN, null, GATEWAY);
     verify(matrixHttpClient).getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT);
     verify(matrixHttpClient, times(MatrixAgentPusherService.MAX_ROOM_JOINS_PER_TURN)).joinRoom(anyString(), eq(TOKEN), any());
+  }
+
+  /**
+   * A room someone else is joined to, or whose members cannot be read, is not
+   * joined, takes no slot of the cap from the next turn's rooms, and is read
+   * again an hour later (EXO-97175).
+   * Mutants: the members check dropped, the room retried at once.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aDirectMessageSomeoneElseIsInIsNotJoinedAndIsReadAgainAnHourLater() throws Exception {
+    desired();
+    when(matrixHttpClient.getPushers(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(List.of(agentPusher(service.getPushkey(LOGIN), GATEWAY)));
+    Room crowded = new Room();
+    crowded.setRoomId("!crowded");
+    Room direct = new Room();
+    direct.setRoomId("!direct");
+    when(matrixService.getMatrixDMRoomsOfUser(LOGIN)).thenReturn(List.of(crowded, direct));
+    when(matrixService.isPrivateChatAllowed()).thenReturn(true);
+    when(matrixService.holdsOnlyItsParticipants(crowded)).thenReturn(false);
+    String server = ":" + MatrixRoomIdUtils.toFullRoomId("!x").split(":", 2)[1];
+    when(matrixHttpClient.getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(Set.of());
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+
+    verify(matrixHttpClient, never()).joinRoom(eq("!crowded" + server), any(), any());
+    verify(matrixHttpClient, times(2)).joinRoom("!direct" + server, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixService, times(1)).holdsOnlyItsParticipants(crowded);
+
+    service.clock = Clock.fixed(NOW.plus(Duration.ofHours(1)).plusSeconds(1), ZoneOffset.UTC);
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixService, times(2)).holdsOnlyItsParticipants(crowded);
+    verify(matrixHttpClient, never()).joinRoom(eq("!crowded" + server), any(), any());
   }
 
   /**
