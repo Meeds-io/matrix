@@ -31,6 +31,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,6 +62,7 @@ import io.meeds.chat.model.AgentPusherTurn;
 import io.meeds.chat.model.MatrixPushRule;
 import io.meeds.chat.model.MatrixPusher;
 import io.meeds.chat.model.Room;
+import io.meeds.chat.service.utils.MatrixException;
 import io.meeds.chat.service.utils.MatrixHttpClient;
 import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.common.ContainerTransactional;
@@ -151,6 +153,14 @@ public class MatrixAgentPusherService {
   private final ReentrantLock[]     locks                         = new ReentrantLock[LOCK_STRIPES];
 
   private final Map<String, AgentPusherTurn> pendingTurns         = new ConcurrentHashMap<>();
+
+  /**
+   * When a worker's refused join of a direct message is tried again, by
+   * {@code login|roomId}: a refused room waits a day, so that rooms that
+   * keep failing never hold the per-turn cap from the others; on this node,
+   * until a restart.
+   */
+  private final Map<String, Instant>  failedJoins                  = new ConcurrentHashMap<>();
 
   private MatrixService             matrixService;
 
@@ -674,8 +684,8 @@ public class MatrixAgentPusherService {
    * it has not joined: a person opened them, which leaves the worker invited,
    * and the join made when the room was recorded may have failed or predate
    * this turn's code. Nothing is read when the worker has no direct message
-   * or private chat is switched off; a failed join is retried at the next
-   * turn.
+   * or private chat is switched off; a refused join, whatever the answer, is
+   * tried again a day later, and the cap goes to the other rooms meanwhile.
    *
    * @param login the worker's login
    * @param accessToken the worker's access token
@@ -687,19 +697,23 @@ public class MatrixAgentPusherService {
       return;
     }
     Set<String> joined = matrixHttpClient.getJoinedRoomIds(accessToken, SYNAPSE_TIMEOUT);
+    Instant now = clock.instant();
+    failedJoins.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
     List<String> toJoin = rooms.stream()
                                .map(Room::getRoomId)
                                .filter(StringUtils::isNotBlank)
                                .map(MatrixRoomIdUtils::toFullRoomId)
                                .filter(roomId -> !joined.contains(roomId))
+                               .filter(roomId -> !failedJoins.containsKey(login + "|" + roomId))
                                .distinct()
                                .toList();
     for (String roomId : toJoin.subList(0, Math.min(toJoin.size(), MAX_ROOM_JOINS_PER_TURN))) {
       try {
         matrixHttpClient.joinRoom(roomId, accessToken, SYNAPSE_TIMEOUT);
         LOG.info("Digital worker {} joined its direct message {}", login, roomId);
-      } catch (IOException e) {
-        LOG.warn("Digital worker {} could not join its direct message {}, retried at the next turn", login, roomId, e);
+      } catch (IOException | MatrixException e) {
+        failedJoins.put(login + "|" + roomId, now.plus(Duration.ofDays(1)));
+        LOG.warn("Digital worker {} could not join its direct message {}, tried again in a day", login, roomId, e);
       }
     }
   }
