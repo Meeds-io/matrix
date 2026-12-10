@@ -323,6 +323,45 @@ class MatrixRestTest {
     return room;
   }
 
+  /**
+   * Only a participant records a direct messaging room: a user naming two
+   * other people is refused before anything is stored, so no one can tie a
+   * room they chose to another user's pair (EXO-97175).
+   * Mutant: the participant check dropped, or made on one participant only.
+   */
+  @Test
+  void onlyAParticipantRecordsADirectMessagingRoom() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    Room stored = new Room();
+    stored.setRoomId("!dm:matrix.meeds.tn");
+    stored.setFirstParticipant("user2");
+    stored.setSecondParticipant(SIMPLE_USER);
+    createUserIdentity("user2");
+    when(matrixService.createDirectMessagingRoom(any(Room.class))).thenReturn(stored);
+
+    Room others = new Room();
+    others.setRoomId("!mine:matrix.meeds.tn");
+    others.setFirstParticipant("victim");
+    others.setSecondParticipant("worker");
+    mockMvc.perform(post(REST_PATH).with(simpleUser()).contentType(MediaType.APPLICATION_JSON).content(asJsonString(others)))
+           .andExpect(status().isForbidden());
+    verify(matrixService, never()).createDirectMessagingRoom(any(Room.class));
+
+    Room asSecond = new Room();
+    asSecond.setRoomId("!dm:matrix.meeds.tn");
+    asSecond.setFirstParticipant("user2");
+    asSecond.setSecondParticipant(SIMPLE_USER);
+    mockMvc.perform(post(REST_PATH).with(simpleUser()).contentType(MediaType.APPLICATION_JSON).content(asJsonString(asSecond)))
+           .andExpect(status().isOk());
+    Room asFirst = new Room();
+    asFirst.setRoomId("!dm:matrix.meeds.tn");
+    asFirst.setFirstParticipant(SIMPLE_USER);
+    asFirst.setSecondParticipant("user2");
+    mockMvc.perform(post(REST_PATH).with(simpleUser()).contentType(MediaType.APPLICATION_JSON).content(asJsonString(asFirst)))
+           .andExpect(status().isOk());
+    verify(matrixService, times(2)).createDirectMessagingRoom(any(Room.class));
+  }
+
   private RequestPostProcessor simpleUser() {
     return user(SIMPLE_USER).password(TEST_PASSWORD).authorities(new SimpleGrantedAuthority("users"));
   }
