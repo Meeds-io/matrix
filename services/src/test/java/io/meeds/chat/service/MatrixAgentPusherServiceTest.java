@@ -317,9 +317,10 @@ class MatrixAgentPusherServiceTest {
   /**
    * A refused join, a Synapse error answer included, neither ends the loop
    * nor holds the cap: the rooms refused wait a day while the next turn
-   * tries the others, then are tried again (EXO-97175).
+   * tries the others, then are tried again; a room the network failed waits
+   * an hour only (EXO-97175).
    * Mutants: only IOException caught, the refused rooms retried at once, never
-   * retried.
+   * retried, a network failure kept a day.
    */
   @Test
   void refusedDirectMessagesWaitADayAndLeaveTheCapToTheOthers() throws Exception {
@@ -336,6 +337,7 @@ class MatrixAgentPusherServiceTest {
     String server = ":" + MatrixRoomIdUtils.toFullRoomId("!x").split(":", 2)[1];
     when(matrixHttpClient.getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(Set.of());
     doThrow(new MatrixException("forbidden")).when(matrixHttpClient).joinRoom(anyString(), eq(TOKEN), any());
+    doThrow(new IOException("timed out")).when(matrixHttpClient).joinRoom(eq("!dm1" + server), eq(TOKEN), any());
     Instant start = Instant.parse("2026-12-10T08:00:00Z");
     service.clock = Clock.fixed(start, ZoneOffset.UTC);
 
@@ -345,6 +347,13 @@ class MatrixAgentPusherServiceTest {
     service.reconcileTurn(LOGIN, null, GATEWAY);
     verify(matrixHttpClient).joinRoom("!dm10" + server, TOKEN, SYNAPSE_TIMEOUT);
     verify(matrixHttpClient).joinRoom("!dm11" + server, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient, times(1)).joinRoom(eq("!dm0" + server), eq(TOKEN), any());
+    verify(matrixHttpClient, times(1)).joinRoom(eq("!dm1" + server), eq(TOKEN), any());
+
+    // an hour later only the room the network failed is tried again
+    service.clock = Clock.fixed(start.plus(Duration.ofHours(1)).plusSeconds(1), ZoneOffset.UTC);
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixHttpClient, times(2)).joinRoom(eq("!dm1" + server), eq(TOKEN), any());
     verify(matrixHttpClient, times(1)).joinRoom(eq("!dm0" + server), eq(TOKEN), any());
 
     service.clock = Clock.fixed(start.plus(Duration.ofDays(1)).plusSeconds(1), ZoneOffset.UTC);
