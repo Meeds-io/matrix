@@ -948,7 +948,9 @@ public class MatrixService {
   /**
    * Sends a text message to another user <strong>as the given user</strong>, in
    * their direct messaging room, which is created first when they have none.
-   * Used by the {@code send_direct_message} MCP tool.
+   * Used by the {@code send_direct_message} MCP tool. A digital worker sends
+   * only in a room no one but the two of them is joined to
+   * ({@link #holdsOnlyItsParticipants(Room)}).
    *
    * @param userName the username of the user sending the message
    * @param recipientUserName the username of the recipient
@@ -956,8 +958,9 @@ public class MatrixService {
    * @return the created event id, or {@code null} when the text is blank or the
    *         message could not be sent
    * @throws ObjectNotFoundException when no user has that username
-   * @throws IllegalAccessException when the user may not message that user, the
-   *           message saying why
+   * @throws IllegalAccessException when the user may not message that user, or
+   *           a digital worker's room holds someone else, the message saying
+   *           why
    * @throws IllegalArgumentException when a username is blank or both are the
    *           same
    * @throws Exception any failure of the room creation on Matrix
@@ -967,6 +970,9 @@ public class MatrixService {
       return null;
     }
     Room room = getOrCreateDirectMessagingRoom(userName, recipientUserName);
+    if (isDigitalWorker(userName) && !holdsOnlyItsParticipants(room)) {
+      throw new IllegalAccessException("Someone else is in the conversation with %s: the message is not sent".formatted(recipientUserName));
+    }
     return sendMessage(userName, room.getRoomId(), text);
   }
 
