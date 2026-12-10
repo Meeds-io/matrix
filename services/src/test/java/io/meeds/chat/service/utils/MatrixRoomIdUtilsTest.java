@@ -51,6 +51,45 @@ class MatrixRoomIdUtilsTest {
   }
 
   @Test
+  void isLocalRoomIdAcceptsAnIdOfThisServerOnly() {
+    assertTrue(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:matrix.exo.com"));
+    assertTrue(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:other.server"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:other.server:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:evilmatrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("AbCdEfGhIjKlMnOpQr:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId(""));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId(null));
+  }
+
+  @Test
+  void isLocalRoomIdRefusesACharacterThatCouldChangeAnAdminRequestPath() {
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd/../x:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd:matrix.exo.com/../../deactivate/someone"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd?a=b:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd#x:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd%2F:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd;x:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCd x:matrix.exo.com"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:matrix.exo.com\n"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr\n"));
+  }
+
+  @Test
+  void isLocalRoomIdRefusesARoomVersion12IdWhoseServerCannotBeRead() {
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId(ROOM_V12_ID));
+  }
+
+  @Test
+  void isLocalRoomIdRefusesEveryIdWhenTheServerNameIsNotConfigured() {
+    PropertyManager.setProperty(MATRIX_SERVER_NAME, "");
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr"));
+    assertFalse(MatrixRoomIdUtils.isLocalRoomId("!AbCdEfGhIjKlMnOpQr:"));
+  }
+
+  @Test
   void toFullRoomIdAppendsTheServerNameToALegacyStoredIdOnly() {
     assertEquals("!AbCdEfGhIjKlMnOpQr:matrix.exo.com", MatrixRoomIdUtils.toFullRoomId("!AbCdEfGhIjKlMnOpQr"));
     assertEquals(ROOM_V12_ID, MatrixRoomIdUtils.toFullRoomId(ROOM_V12_ID));
