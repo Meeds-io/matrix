@@ -54,7 +54,6 @@ import io.meeds.chat.constant.ChatRoomKind;
 import io.meeds.chat.model.ChatRoomMention;
 import io.meeds.chat.model.MatrixMessage;
 import io.meeds.chat.model.Room;
-import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.pwa.service.PwaNotificationService;
 import io.meeds.social.core.identity.service.AccountKindService;
 
@@ -101,6 +100,7 @@ class ChatNotificationServiceAgentPushTest {
     profile.setProperty(USER_MATRIX_ID, LEA_MATRIX_ID);
     lea.setProfile(profile);
     lenient().when(identityManager.getOrCreateUserIdentity(LOGIN)).thenReturn(lea);
+    lenient().when(matrixService.isPrivateChatAllowed()).thenReturn(true);
     lenient().when(matrixService.getUserFullMatrixID(LEA_MATRIX_ID)).thenReturn(LEA_MATRIX_ID);
     lenient().when(matrixService.findUserByMatrixIdOrThrow("@max:matrix.exo.tn", MatrixAgentPusherService.SYNAPSE_TIMEOUT))
              .thenReturn("max");
@@ -184,9 +184,9 @@ class ChatNotificationServiceAgentPushTest {
   @Test
   void directMessageIsHandedOverOnlyWhilePrivateChatIsAllowed() throws Exception {
     when(matrixService.getById(ROOM_ID)).thenReturn(directRoom("!room:matrix.exo.tn", "max", LOGIN));
-    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, false, true, List.of()))
-                                          .thenThrow(new IllegalStateException("settings down"))
-                                          .thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    when(matrixService.isPrivateChatAllowed()).thenReturn(false)
+                                              .thenThrow(new IllegalStateException("settings down"))
+                                              .thenReturn(true);
     when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
         .thenReturn(message("@max:matrix.exo.tn", null, null));
 
