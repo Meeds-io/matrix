@@ -383,10 +383,9 @@ public class ChatNotificationService {
    * <p>
    * The room kind is decided first, before anything is read from Synapse, and
    * this is the only place the chat add-on decides it for a worker: an unknown
-   * room, a disabled one or a direct message returns at once, so a direct
-   * message, which has no space and would need the worker's own token, never
-   * holds the worker's pusher. A direct-message hand-off would start here.
-   * The worker must then be a member of the room's space: the pusher key is
+   * room or a disabled one returns at once. A direct message of the worker
+   * with one person is handed over by {@link #onAgentDirectMessage} instead.
+   * In a space room the worker must be a member of the room's space: the pusher key is
    * the only credential of the push, so the membership is checked here rather
    * than inferred from Synapse pushing only the rooms the account joined.
    * Every Synapse call is bounded, and every failure is logged and swallowed:
@@ -400,7 +399,12 @@ public class ChatNotificationService {
   public void onAgentPushReceived(String eventId, String roomId, String login) {
     Room room = getSpaceRoom(roomId);
     if (room == null) {
-      LOG.debug("Worker push for {} in {}: not a space room, ignored", login, roomId);
+      Room directRoom = getDirectRoomOf(roomId, login);
+      if (directRoom == null) {
+        LOG.debug("Worker push for {} in {}: neither a space room nor one of its direct messages, ignored", login, roomId);
+      } else {
+        onAgentDirectMessage(eventId, roomId, login, directRoom);
+      }
       return;
     }
     try {
@@ -460,6 +464,102 @@ public class ChatNotificationService {
       LOG.info("Worker {} mentioned in the room of the space {} by {}, handed over", login, room.getSpaceId(), senderLogin);
     } catch (Exception e) {
       LOG.warn("Worker push for {} in {}: event {} could not be handed over", login, roomId, eventId, e);
+    }
+  }
+
+  /**
+   * Hands over, as the {@code matrix.agent.mentioned} event of kind
+   * {@link ChatRoomKind#DIRECT}, a message the other participant of a worker's
+   * direct message sent in it: every such message is meant for the worker, so
+   * no {@code m.mentions} is required. The event is read as the worker, since
+   * the administrator account is not a member of a direct message. The
+   * worker's own messages, edits, a sender that is not the other participant
+   * and a sender with no platform account hand nothing over. Every failure is
+   * logged and swallowed, as for a mention.
+   *
+   * @param eventId the Matrix event id
+   * @param roomId the Matrix room id
+   * @param login the worker's login
+   * @param room the direct message room, the worker one of its participants
+   */
+  private void onAgentDirectMessage(String eventId, String roomId, String login, Room room) {
+    MatrixMessage message;
+    try {
+      message = matrixService.getRoomEventAsUserOrThrow(login, eventId, roomId, MatrixAgentPusherService.SYNAPSE_TIMEOUT);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Worker direct message push for {} in {}: event {} read interrupted, ignored", login, roomId, eventId);
+      return;
+    } catch (Exception e) {
+      LOG.warn("Worker direct message push for {} in {}: event {} could not be read, ignored", login, roomId, eventId, e);
+      return;
+    }
+    String recipientMatrixId = getReceiverMatrixId(login);
+    if (message == null || StringUtils.isBlank(message.getSender()) || message.getSender().equals(recipientMatrixId)
+        || EDIT_RELATION_TYPE.equals(message.getRelatesToType())) {
+      LOG.debug("Worker direct message push for {} in {}: event {} is not a message to hand over, ignored", login, roomId, eventId);
+      return;
+    }
+    String senderLogin;
+    try {
+      senderLogin = matrixService.findUserByMatrixIdOrThrow(message.getSender(), MatrixAgentPusherService.SYNAPSE_TIMEOUT);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Worker direct message push for {} in {}: sender of event {} lookup interrupted, ignored", login, roomId, eventId);
+      return;
+    } catch (Exception e) {
+      LOG.warn("Worker direct message push for {} in {}: sender of event {} could not be resolved, ignored",
+               login,
+               roomId,
+               eventId,
+               e);
+      return;
+    }
+    String otherParticipant = login.equals(room.getFirstParticipant()) ? room.getSecondParticipant() : room.getFirstParticipant();
+    if (senderLogin == null || !senderLogin.equals(otherParticipant)) {
+      LOG.debug("Worker direct message push for {} in {}: event {} is not from the other participant, ignored", login, roomId, eventId);
+      return;
+    }
+    ChatRoomMention directMessage = new ChatRoomMention(ChatRoomKind.DIRECT,
+                                                        eventId,
+                                                        roomId,
+                                                        null,
+                                                        login,
+                                                        senderLogin,
+                                                        message.getSender(),
+                                                        message.getMessageContent(),
+                                                        message.getMentionedUsers() == null ? List.of()
+                                                                                            : List.copyOf(message.getMentionedUsers()),
+                                                        message.getTimeStamp());
+    try {
+      listenerService.broadcast(AGENT_MENTIONED_EVENT, room, directMessage);
+      LOG.info("Worker {} sent a direct message by {}, handed over", login, senderLogin);
+    } catch (Exception e) {
+      LOG.warn("Worker direct message push for {} in {}: event {} could not be handed over", login, roomId, eventId, e);
+    }
+  }
+
+  /**
+   * Finds the enabled direct message whose id is exactly the given one, both
+   * normalised, and of which the worker is a participant.
+   *
+   * @param roomId the Matrix room id, local or full
+   * @param login the worker's login
+   * @return the room, null when unknown, disabled, a space room, another
+   *         pair's direct message or unreadable
+   */
+  private Room getDirectRoomOf(String roomId, String login) {
+    try {
+      Room room = StringUtils.isBlank(roomId) ? null : matrixService.getById(roomId);
+      if (room == null || room.getSpaceId() != null
+          || !matrixService.extractRoomId(room.getRoomId()).equals(matrixService.extractRoomId(roomId))
+          || !(login.equals(room.getFirstParticipant()) || login.equals(room.getSecondParticipant()))) {
+        return null;
+      }
+      return room;
+    } catch (Exception e) {
+      LOG.debug("Room {} could not be resolved", roomId, e);
+      return null;
     }
   }
 

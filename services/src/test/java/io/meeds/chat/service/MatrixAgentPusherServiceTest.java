@@ -223,7 +223,6 @@ class MatrixAgentPusherServiceTest {
   void managedRuleSet() {
     List<String> managedUnderrides = List.of(".m.rule.call",
                                              ".m.rule.encrypted_room_one_to_one",
-                                             ".m.rule.room_one_to_one",
                                              ".m.rule.message",
                                              ".m.rule.encrypted",
                                              ".im.vector.jitsi");
@@ -241,6 +240,38 @@ class MatrixAgentPusherServiceTest {
     assertFalse(MatrixAgentPusherService.isManagedRule(rule("underride", "custom.rule", true)));
     assertFalse(MatrixAgentPusherService.isManagedRule(rule("content", "my.keyword", true)));
     assertFalse(MatrixAgentPusherService.isManagedRule(rule("room", ".m.rule.room", true)));
+
+    assertFalse(MatrixAgentPusherService.isManagedRule(rule("underride", ".m.rule.room_one_to_one", true)));
+    assertTrue(MatrixAgentPusherService.isKeptEnabledRule(rule("underride", ".m.rule.room_one_to_one", false)));
+    assertFalse(MatrixAgentPusherService.isKeptEnabledRule(rule("underride", "room_one_to_one", false)));
+    assertFalse(MatrixAgentPusherService.isKeptEnabledRule(rule("underride", ".m.rule.encrypted_room_one_to_one", false)));
+  }
+
+  /**
+   * The direct-message rule an account disabled before workers answered direct
+   * messages is enabled again at its next reconciliation, and left alone when
+   * it is enabled, so Synapse pushes the messages of the worker's direct
+   * messages (EXO-97175).
+   * Mutants: the kept rule left out of the update, set to the managed rules'
+   * state (disabled), or set again while already enabled.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void disabledDirectMessageRuleIsEnabledAgainAndAnEnabledOneIsLeftAlone() throws Exception {
+    desired();
+    when(matrixHttpClient.getPushers(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(List.of(agentPusher(service.getPushkey(LOGIN), GATEWAY)));
+    when(matrixHttpClient.getPushRules(TOKEN, SYNAPSE_TIMEOUT))
+        .thenReturn(List.of(rule("underride", ".m.rule.room_one_to_one", false), rule("underride", ".m.rule.message", true)),
+                    List.of(rule("underride", ".m.rule.room_one_to_one", true), rule("underride", ".m.rule.message", false)));
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+
+    verify(matrixHttpClient).setPushRuleEnabled("underride", ".m.rule.room_one_to_one", true, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient).setPushRuleEnabled("underride", ".m.rule.message", false, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient, never()).setPushRuleEnabled(anyString(), eq(".m.rule.room_one_to_one"), eq(false), any(), any());
+    verify(matrixHttpClient, times(2)).setPushRuleEnabled(anyString(), anyString(), anyBoolean(), any(), any());
   }
 
   /**
