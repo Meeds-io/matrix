@@ -481,7 +481,7 @@ public class MatrixHttpClient {
     }
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(roomId);
     String url =
-               PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId + "/state/m.room.name/";
+               PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId + "/state/m.room.name/";
     String payload = """
         {
           "name": "%s"
@@ -521,7 +521,7 @@ public class MatrixHttpClient {
     }
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(roomId);
     String fullMatrixUserId = "@%s:%s".formatted(userMatrixId, PropertyManager.getProperty(MATRIX_SERVER_NAME));
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId + "/invite";
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId + "/invite";
     String payload = """
           {
             "reason": "%s",
@@ -562,7 +562,7 @@ public class MatrixHttpClient {
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(roomId);
     String fullMatrixUserId = "@%s:%s".formatted(userMatrixId, PropertyManager.getProperty(MATRIX_SERVER_NAME));
 
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId + "/kick";
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId + "/kick";
     String payload = """
           {
             "reason": "%s",
@@ -694,7 +694,7 @@ public class MatrixHttpClient {
     }
     String fullUserMatrixId = "@%s:%s".formatted(matrixIdOfUser, PropertyManager.getProperty(MATRIX_SERVER_NAME));
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(matrixRoomId);
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId + "/joined_members";
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId + "/joined_members";
 
     HttpResponse<String> response = sendHttpGetRequest(url, accessToken);
     if (response.statusCode() >= 200 && response.statusCode() < 300) {
@@ -721,7 +721,7 @@ public class MatrixHttpClient {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(matrixRoomId);
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId
         + "/state/m.room.power_levels/";
 
     HttpResponse<String> response = sendHttpGetRequest(url, accessToken);
@@ -756,7 +756,7 @@ public class MatrixHttpClient {
 
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(matrixRoomId);
     String payload = withoutRoomCreators(fullRoomId, roomSettings, accessToken).toJson();
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId
         + "/state/m.room.power_levels/";
 
     HttpResponse<String> response = sendHttpPutRequest(url, accessToken, payload);
@@ -816,7 +816,7 @@ public class MatrixHttpClient {
    *         {@link #CREATE_EVENT_READ_TIMEOUT}
    */
   private Set<String> getCreatorsWithUnlimitedPower(String fullRoomId, String accessToken) throws InterruptedException {
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + fullRoomId
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + fullRoomId
         + "/state/m.room.create/?format=event";
     HttpResponse<String> response;
     try {
@@ -900,7 +900,7 @@ public class MatrixHttpClient {
    */
   public boolean updateRoomAvatar(String matrixRoomId, String avatarURL, String accessToken) {
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(matrixRoomId);
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/"
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH
         + URLEncoder.encode(fullRoomId, StandardCharsets.UTF_8) + "/state/m.room.avatar/";
     String payload = """
         {
@@ -986,7 +986,7 @@ public class MatrixHttpClient {
    */
   public boolean updateRoomDescription(String matrixRoomId, String description, String accessToken) {
     String fullRoomId = MatrixRoomIdUtils.toFullRoomId(matrixRoomId);
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/"
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH
         + URLEncoder.encode(fullRoomId, StandardCharsets.UTF_8) + "/state/m.room.topic/";
     String plainDescription = description.replaceAll("<[^>]*>", "").replace("\n", "");
     String payload = """
@@ -1257,7 +1257,7 @@ public class MatrixHttpClient {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/v3/rooms/" + MatrixRoomIdUtils.toFullRoomId(roomId) + "/event/"
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH + MatrixRoomIdUtils.toFullRoomId(roomId) + "/event/"
         + eventId;
 
     HttpResponse<String> response = sendHttpGetRequest(url, accessToken);

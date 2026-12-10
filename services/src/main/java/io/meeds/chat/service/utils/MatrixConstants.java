@@ -30,6 +30,9 @@ public class MatrixConstants {
   private MatrixConstants() {
   }
 
+  // Matrix client-server API paths
+  public static final String                   ROOMS_API_PATH                              = "/_matrix/client/v3/rooms/";
+
   // Meeds server configurations
 
   public static final String                   MATRIX_SERVER_URL                           = "meeds.matrix.server.url";
