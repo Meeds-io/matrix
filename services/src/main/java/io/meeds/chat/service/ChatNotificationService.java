@@ -541,6 +541,10 @@ public class ChatNotificationService {
       LOG.debug("Worker direct message push for {} in {}: event {} is not from the other participant, ignored", login, roomId, eventId);
       return;
     }
+    if (!matrixService.holdsOnlyItsParticipants(room)) {
+      LOG.warn("Worker direct message push for {} in {}: someone else is in the room, ignored", login, roomId);
+      return;
+    }
     ChatRoomMention directMessage = new ChatRoomMention(ChatRoomKind.DIRECT,
                                                         eventId,
                                                         roomId,

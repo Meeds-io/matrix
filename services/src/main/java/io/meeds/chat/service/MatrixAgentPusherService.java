@@ -33,6 +33,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -687,7 +688,9 @@ public class MatrixAgentPusherService {
    * this turn's code. Nothing is read when the worker has no direct message
    * or private chat is switched off; a join Synapse refused is tried again a
    * day later, one the network failed or Synapse could not serve an hour
-   * later, and the cap goes to the other rooms meanwhile.
+   * later, and the cap goes to the other rooms meanwhile. A room someone
+   * else is joined to, or whose members cannot be read, is not joined and is
+   * read again an hour later.
    *
    * @param login the worker's login
    * @param accessToken the worker's access token
@@ -701,15 +704,21 @@ public class MatrixAgentPusherService {
     Set<String> joined = matrixHttpClient.getJoinedRoomIds(accessToken, SYNAPSE_TIMEOUT);
     Instant now = clock.instant();
     failedJoins.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
-    List<String> toJoin = rooms.stream()
-                               .map(Room::getRoomId)
-                               .filter(StringUtils::isNotBlank)
-                               .map(MatrixRoomIdUtils::toFullRoomId)
-                               .filter(roomId -> !joined.contains(roomId))
-                               .filter(roomId -> !failedJoins.containsKey(login + "|" + roomId))
-                               .distinct()
-                               .toList();
-    for (String roomId : toJoin.subList(0, Math.min(toJoin.size(), MAX_ROOM_JOINS_PER_TURN))) {
+    Map<String, Room> toJoin = new LinkedHashMap<>();
+    for (Room room : rooms) {
+      String roomId = StringUtils.isBlank(room.getRoomId()) ? null : MatrixRoomIdUtils.toFullRoomId(room.getRoomId());
+      if (roomId != null && !joined.contains(roomId) && !failedJoins.containsKey(login + "|" + roomId)) {
+        toJoin.putIfAbsent(roomId, room);
+      }
+    }
+    for (Map.Entry<String, Room> entry : toJoin.entrySet().stream().limit(MAX_ROOM_JOINS_PER_TURN).toList()) {
+      String roomId = entry.getKey();
+      if (!matrixService.holdsOnlyItsParticipants(entry.getValue())) {
+        // someone else is in it, or its members could not be read: read again an hour later
+        failedJoins.put(login + "|" + roomId, now.plus(Duration.ofHours(1)));
+        LOG.warn("Digital worker {} not joined to direct message {}: someone else is in it", login, roomId);
+        continue;
+      }
       try {
         matrixHttpClient.joinRoom(roomId, accessToken, SYNAPSE_TIMEOUT);
         LOG.info("Digital worker {} joined its direct message {}", login, roomId);

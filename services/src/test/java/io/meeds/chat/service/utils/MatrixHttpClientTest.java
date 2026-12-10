@@ -1664,6 +1664,35 @@ class MatrixHttpClientTest {
     assertThrows(Exception.class, () -> matrixHttpClient.getJoinedRoomIds(accessToken, TIMEOUT));
   }
 
+  /**
+   * The members of a room are read through the admin API, which needs no
+   * membership; an answer with none gives an empty set, a refused read
+   * throws (EXO-97175).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void getRoomMemberIds() throws Exception {
+    HttpResponse listed = mock(HttpResponse.class);
+    when(listed.statusCode()).thenReturn(200);
+    when(listed.body()).thenReturn("{\"members\":[\"@mary:matrix.exo.tn\",\"@eva:matrix.exo.tn\"],\"total\":2}", "{}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), eq(TIMEOUT))).thenReturn(listed);
+
+    assertEquals(Set.of("@mary:matrix.exo.tn", "@eva:matrix.exo.tn"),
+                 matrixHttpClient.getRoomMemberIds("!dm:matrix.exo.tn", accessToken, TIMEOUT));
+    assertEquals(Set.of(), matrixHttpClient.getRoomMemberIds("!dm:matrix.exo.tn", accessToken, TIMEOUT));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(eq("http://matrix:8008/_synapse/admin/v1/rooms/%21dm%3Amatrix.exo.tn/members"),
+                                                                     eq(accessToken),
+                                                                     eq(TIMEOUT)),
+                              times(2));
+
+    HttpResponse refused = mock(HttpResponse.class);
+    when(refused.statusCode()).thenReturn(404);
+    when(refused.body()).thenReturn("{\"errcode\":\"M_NOT_FOUND\"}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), eq(TIMEOUT))).thenReturn(refused);
+    assertThrows(Exception.class, () -> matrixHttpClient.getRoomMemberIds("!dm:matrix.exo.tn", accessToken, TIMEOUT));
+  }
+
   @Test
   void joinRoom() throws Exception {
     MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))

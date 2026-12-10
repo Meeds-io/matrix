@@ -101,6 +101,7 @@ class ChatNotificationServiceAgentPushTest {
     lea.setProfile(profile);
     lenient().when(identityManager.getOrCreateUserIdentity(LOGIN)).thenReturn(lea);
     lenient().when(matrixService.isPrivateChatAllowed()).thenReturn(true);
+    lenient().when(matrixService.holdsOnlyItsParticipants(any())).thenReturn(true);
     lenient().when(matrixService.getUserFullMatrixID(LEA_MATRIX_ID)).thenReturn(LEA_MATRIX_ID);
     lenient().when(matrixService.findUserByMatrixIdOrThrow("@max:matrix.exo.tn", MatrixAgentPusherService.SYNAPSE_TIMEOUT))
              .thenReturn("max");
@@ -173,6 +174,26 @@ class ChatNotificationServiceAgentPushTest {
                  mention.getValue());
     verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
     verify(spaceService, never()).isMember(any(Space.class), anyString());
+  }
+
+  /**
+   * A message in a recorded direct message that someone else is also in is
+   * not handed over: the worker answers only a room of two (EXO-97175).
+   * Mutant: the members check dropped.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aDirectMessageSomeoneElseIsInHandsNothingOver() throws Exception {
+    Room room = directRoom("!room:matrix.exo.tn", "max", LOGIN);
+    when(matrixService.getById(ROOM_ID)).thenReturn(room);
+    when(matrixService.getRoomEventAsUserOrThrow(LOGIN, EVENT_ID, ROOM_ID, MatrixAgentPusherService.SYNAPSE_TIMEOUT))
+        .thenReturn(message("@max:matrix.exo.tn", null, null));
+    when(matrixService.holdsOnlyItsParticipants(any(Room.class))).thenReturn(false);
+
+    chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
+
+    verifyNoInteractions(listenerService);
   }
 
   /**
