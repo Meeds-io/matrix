@@ -22,6 +22,7 @@ import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ASYNC_ENABLED;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -155,6 +157,32 @@ class MatrixServiceDigitalWorkerJoinTest {
 
     verify(matrixHttpClient).joinRoom(eq(FULL_ROOM_ID), eq("token-of-eva-worker"), any(Duration.class));
     verify(matrixHttpClient, never()).joinRoom(anyString(), eq("token-of-mary"), any(Duration.class));
+  }
+
+  /**
+   * A digital worker's direct message is sent only in a room of two: one
+   * someone else is in is refused, nothing posted; a person's direct message
+   * is not checked.
+   * Mutants: the check dropped, the check applied to persons.
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aWorkersDirectMessageIsSentOnlyInARoomOfTwo() throws Exception {
+    Room room = directRoom("mary", "eva-worker");
+    doReturn(room).when(matrixService).getOrCreateDirectMessagingRoom(anyString(), anyString());
+    doReturn("$event").when(matrixService).sendMessage(anyString(), anyString(), anyString());
+    doReturn(false).when(matrixService).holdsOnlyItsParticipants(room);
+
+    assertThrows(IllegalAccessException.class, () -> matrixService.sendDirectMessage("eva-worker", "mary", "Hi Mary"));
+    verify(matrixService, never()).sendMessage(eq("eva-worker"), anyString(), anyString());
+
+    assertEquals("$event", matrixService.sendDirectMessage("mary", "eva-worker", "Hi"));
+    // the person's message read no members: only the worker's first one did
+    verify(matrixService, times(1)).holdsOnlyItsParticipants(room);
+
+    doReturn(true).when(matrixService).holdsOnlyItsParticipants(room);
+    assertEquals("$event", matrixService.sendDirectMessage("eva-worker", "mary", "Hi Mary"));
   }
 
   /**
