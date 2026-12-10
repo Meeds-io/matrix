@@ -25,7 +25,6 @@ import org.exoplatform.services.listener.ListenerService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.meeds.chat.model.MatrixMessage;
 import io.meeds.chat.model.Room;
-import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.service.PermanentLinkService;
 import io.meeds.pwa.model.PwaDirectNotificationBuilder;
@@ -469,16 +468,16 @@ public class ChatNotificationService {
   }
 
   /**
-   * Tells whether the platform allows private chat between users, read from
-   * the stored chat settings: a worker answers its direct messages only while
-   * it does. False when the settings cannot be read.
+   * Tells whether the platform allows private chat between users, as
+   * {@link MatrixService#isPrivateChatAllowed()} reads it: a worker answers
+   * its direct messages only while it does. False when the settings cannot be
+   * read.
    *
    * @return true when private chat is allowed
    */
   private boolean isPrivateChatAllowed() {
     try {
-      ChatSettingsEntity chatSettings = matrixService.loadChatSettings();
-      return chatSettings == null || chatSettings.isPrivateRoomsEnabled();
+      return matrixService.isPrivateChatAllowed();
     } catch (Exception e) {
       LOG.warn("Chat settings could not be read, a worker direct message is not handed over", e);
       return false;
