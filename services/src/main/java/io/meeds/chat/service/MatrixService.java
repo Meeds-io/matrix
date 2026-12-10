@@ -929,6 +929,24 @@ public class MatrixService {
   }
 
   /**
+   * Tells whether an account is known to be a person: its kind was read and
+   * no add-on declares it. False for a digital worker and when the kind
+   * cannot be read.
+   *
+   * @param userName the login
+   * @return true for an account read as a person
+   */
+  private boolean isKnownPerson(String userName) {
+    try {
+      Identity identity = identityManager.getOrCreateUserIdentity(userName);
+      return identity != null && accountKindService.getDisplayedKind(identity) == null;
+    } catch (Exception e) {
+      LOG.debug("Account kind of {} could not be read", userName, e);
+      return false;
+    }
+  }
+
+  /**
    * Tells whether an account is a digital worker: an account of a kind an
    * add-on declares, read from its profile. False when it cannot be read.
    *
@@ -948,9 +966,9 @@ public class MatrixService {
   /**
    * Sends a text message to another user <strong>as the given user</strong>, in
    * their direct messaging room, which is created first when they have none.
-   * Used by the {@code send_direct_message} MCP tool. A digital worker sends
-   * only in a room no one but the two of them is joined to
-   * ({@link #holdsOnlyItsParticipants(Room)}).
+   * Used by the {@code send_direct_message} MCP tool. A digital worker, or an
+   * account whose kind cannot be read, sends only in a room no one but the
+   * two of them is joined to ({@link #holdsOnlyItsParticipants(Room)}).
    *
    * @param userName the username of the user sending the message
    * @param recipientUserName the username of the recipient
@@ -970,7 +988,7 @@ public class MatrixService {
       return null;
     }
     Room room = getOrCreateDirectMessagingRoom(userName, recipientUserName);
-    if (isDigitalWorker(userName) && !holdsOnlyItsParticipants(room)) {
+    if (!isKnownPerson(userName) && !holdsOnlyItsParticipants(room)) {
       throw new IllegalAccessException("Someone else is in the conversation with %s: the message is not sent".formatted(recipientUserName));
     }
     return sendMessage(userName, room.getRoomId(), text);

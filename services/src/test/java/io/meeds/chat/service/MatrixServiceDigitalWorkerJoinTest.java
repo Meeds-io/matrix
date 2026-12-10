@@ -161,9 +161,11 @@ class MatrixServiceDigitalWorkerJoinTest {
 
   /**
    * A digital worker's direct message is sent only in a room of two: one
-   * someone else is in is refused, nothing posted; a person's direct message
-   * is not checked.
-   * Mutants: the check dropped, the check applied to persons.
+   * someone else is in is refused, nothing posted, and so is the message of
+   * an account whose kind cannot be read; a person's direct message is not
+   * checked.
+   * Mutants: the check dropped, the check applied to persons, an unreadable
+   * kind taken as a person.
    *
    * @throws Exception never
    */
@@ -180,6 +182,10 @@ class MatrixServiceDigitalWorkerJoinTest {
     assertEquals("$event", matrixService.sendDirectMessage("mary", "eva-worker", "Hi"));
     // the person's message read no members: only the worker's first one did
     verify(matrixService, times(1)).holdsOnlyItsParticipants(room);
+
+    when(identityManager.getOrCreateUserIdentity("zoe")).thenThrow(new IllegalStateException("unreadable"));
+    assertThrows(IllegalAccessException.class, () -> matrixService.sendDirectMessage("zoe", "mary", "Hi Mary"));
+    verify(matrixService, never()).sendMessage(eq("zoe"), anyString(), anyString());
 
     doReturn(true).when(matrixService).holdsOnlyItsParticipants(room);
     assertEquals("$event", matrixService.sendDirectMessage("eva-worker", "mary", "Hi Mary"));
