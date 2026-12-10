@@ -869,6 +869,10 @@ public class MatrixService {
         continue;
       }
       String fullRoomId = MatrixRoomIdUtils.toFullRoomId(room.getRoomId());
+      if (!holdsOnlyItsParticipants(room)) {
+        LOG.warn("Digital worker {} not joined to direct message {}: someone else is in it", participant, fullRoomId);
+        continue;
+      }
       try {
         callAsUserOrThrow(participant, DIGITAL_WORKER_JOIN_TIMEOUT, accessToken -> {
           matrixHttpClient.joinRoom(fullRoomId, accessToken, DIGITAL_WORKER_JOIN_TIMEOUT);
@@ -881,6 +885,46 @@ public class MatrixService {
       } catch (Exception e) {
         LOG.warn("Digital worker {} could not join its direct message {}", participant, fullRoomId, e);
       }
+    }
+  }
+
+  /**
+   * Tells whether no one but the two participants of a direct message is
+   * joined to its room, read from Synapse as the administrator: a digital
+   * worker joins and answers only a room whose members are itself and the
+   * person it talks to, never a room a participant created with others and
+   * recorded as a direct message. False when the room, a participant's Matrix
+   * id or the members cannot be read.
+   *
+   * @param room the direct message room
+   * @return true when every joined member is one of the two participants
+   */
+  public boolean holdsOnlyItsParticipants(Room room) {
+    if (room == null || StringUtils.isBlank(room.getRoomId()) || StringUtils.isBlank(room.getFirstParticipant())
+        || StringUtils.isBlank(room.getSecondParticipant())) {
+      return false;
+    }
+    String fullRoomId = MatrixRoomIdUtils.toFullRoomId(room.getRoomId());
+    try {
+      Set<String> participants = new HashSet<>();
+      for (String participant : new String[] { room.getFirstParticipant(), room.getSecondParticipant() }) {
+        String matrixId = getMatrixIdForUser(participant);
+        if (StringUtils.isBlank(matrixId)) {
+          return false;
+        }
+        participants.add(getUserFullMatrixID(matrixId));
+      }
+      Set<String> members = matrixHttpClient.getRoomMemberIds(fullRoomId,
+                                                              getMatrixAccessToken(DIGITAL_WORKER_JOIN_TIMEOUT),
+                                                              DIGITAL_WORKER_JOIN_TIMEOUT);
+      return participants.containsAll(members);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Members of direct message {} not read: interrupted", fullRoomId);
+      return false;
+    } catch (Exception e) {
+      LOG.warn("Members of direct message {} could not be read", fullRoomId, e);
+      return false;
     }
   }
 
