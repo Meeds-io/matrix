@@ -156,9 +156,10 @@ public class MatrixAgentPusherService {
 
   /**
    * When a worker's failed join of a direct message is tried again, by
-   * {@code login|roomId}: a room Synapse refused waits a day and one the
-   * network failed waits an hour, so that rooms that keep failing never hold
-   * the per-turn cap from the others; on this node, until a restart.
+   * {@code login|roomId}: a room Synapse refused waits a day, and one the
+   * network failed, or Synapse could not serve (a 5xx, a 429), waits an
+   * hour, so that rooms that keep failing never hold the per-turn cap from
+   * the others; on this node, until a restart.
    */
   private final Map<String, Instant>  failedJoins                  = new ConcurrentHashMap<>();
 
@@ -685,8 +686,8 @@ public class MatrixAgentPusherService {
    * and the join made when the room was recorded may have failed or predate
    * this turn's code. Nothing is read when the worker has no direct message
    * or private chat is switched off; a join Synapse refused is tried again a
-   * day later, one the network failed an hour later, and the cap goes to the
-   * other rooms meanwhile.
+   * day later, one the network failed or Synapse could not serve an hour
+   * later, and the cap goes to the other rooms meanwhile.
    *
    * @param login the worker's login
    * @param accessToken the worker's access token
@@ -713,8 +714,14 @@ public class MatrixAgentPusherService {
         matrixHttpClient.joinRoom(roomId, accessToken, SYNAPSE_TIMEOUT);
         LOG.info("Digital worker {} joined its direct message {}", login, roomId);
       } catch (MatrixException e) {
-        failedJoins.put(login + "|" + roomId, now.plus(Duration.ofDays(1)));
-        LOG.warn("Digital worker {} was refused its direct message {}, tried again in a day", login, roomId, e);
+        Duration wait = e.isTransient() ? Duration.ofHours(1) : Duration.ofDays(1);
+        failedJoins.put(login + "|" + roomId, now.plus(wait));
+        LOG.warn("Digital worker {} could not join its direct message {} (HTTP {}), tried again in {}",
+                 login,
+                 roomId,
+                 e.getStatusCode(),
+                 wait,
+                 e);
       } catch (IOException e) {
         failedJoins.put(login + "|" + roomId, now.plus(Duration.ofHours(1)));
         LOG.warn("Digital worker {} could not reach its direct message {}, tried again in an hour", login, roomId, e);

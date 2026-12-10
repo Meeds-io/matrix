@@ -25,8 +25,38 @@ package io.meeds.chat.service.utils;
  */
 public class MatrixException extends RuntimeException {
 
+  /** The HTTP status the server answered, 0 when unknown. */
+  private final int statusCode;
+
+  /**
+   * @param message what failed
+   */
   public MatrixException(String message) {
+    this(message, 0);
+  }
+
+  /**
+   * @param message what failed
+   * @param statusCode the HTTP status the server answered, 0 when unknown
+   */
+  public MatrixException(String message, int statusCode) {
     super(message);
+    this.statusCode = statusCode;
+  }
+
+  /**
+   * @return the HTTP status the server answered, 0 when unknown
+   */
+  public int getStatusCode() {
+    return statusCode;
+  }
+
+  /**
+   * @return true when the server was unavailable or limited the rate (a 5xx
+   *         or a 429): the same call may pass a little later
+   */
+  public boolean isTransient() {
+    return statusCode == 429 || statusCode >= 500;
   }
 
 }
