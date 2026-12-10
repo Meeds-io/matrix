@@ -2164,7 +2164,8 @@ public class MatrixHttpClient {
     }
     if (response.statusCode() < 200 || response.statusCode() >= 300) {
       throw new MatrixException("Error while %s, Matrix server returned HTTP %s".formatted(operation,
-                                                                                         String.valueOf(response.statusCode())));
+                                                                                         String.valueOf(response.statusCode())),
+                                response.statusCode());
     }
   }
 
