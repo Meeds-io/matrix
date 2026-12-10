@@ -52,6 +52,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
@@ -72,8 +73,10 @@ import org.exoplatform.social.core.identity.model.Identity;
 
 import io.meeds.chat.model.MatrixPushRule;
 import io.meeds.chat.model.MatrixPusher;
+import io.meeds.chat.model.Room;
 import io.meeds.chat.service.utils.MatrixException;
 import io.meeds.chat.service.utils.MatrixHttpClient;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.chat.service.utils.MatrixUserCall;
 import io.meeds.social.core.identity.plugin.AccountKindPlugin;
 import io.meeds.social.core.identity.service.AccountKindService;
@@ -272,6 +275,43 @@ class MatrixAgentPusherServiceTest {
     verify(matrixHttpClient).setPushRuleEnabled("underride", ".m.rule.message", false, TOKEN, SYNAPSE_TIMEOUT);
     verify(matrixHttpClient, never()).setPushRuleEnabled(anyString(), eq(".m.rule.room_one_to_one"), eq(false), any(), any());
     verify(matrixHttpClient, times(2)).setPushRuleEnabled(anyString(), anyString(), anyBoolean(), any(), any());
+  }
+
+  /**
+   * The turn joins the worker to the direct messages recorded for it that it
+   * has not joined, ten per turn, each id in its full form; a failed join is
+   * left to the next turn and the others go on; nothing is read while private
+   * chat is switched off or when the worker has no direct message (EXO-97175).
+   * Mutants: the joined rooms not filtered out, the cap dropped, the switch
+   * not read, a failed join ending the loop.
+   */
+  @Test
+  void theWorkerJoinsItsUnjoinedDirectMessagesTenPerTurn() throws Exception {
+    desired();
+    when(matrixHttpClient.getPushers(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(List.of(agentPusher(service.getPushkey(LOGIN), GATEWAY)));
+    List<Room> rooms = new ArrayList<>();
+    for (int i = 0; i < 13; i++) {
+      Room room = new Room();
+      room.setRoomId("!dm" + i);
+      rooms.add(room);
+    }
+    when(matrixService.getMatrixDMRoomsOfUser(LOGIN)).thenReturn(rooms);
+    when(matrixService.isPrivateChatAllowed()).thenReturn(true, false);
+    String server = ":" + MatrixRoomIdUtils.toFullRoomId("!x").split(":", 2)[1];
+    when(matrixHttpClient.getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT)).thenReturn(Set.of("!dm0" + server, "!dm1" + server));
+    doThrow(new IOException("refused")).when(matrixHttpClient).joinRoom(eq("!dm2" + server), eq(TOKEN), any());
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+
+    verify(matrixHttpClient, never()).joinRoom(eq("!dm0" + server), any(), any());
+    verify(matrixHttpClient, never()).joinRoom(eq("!dm1" + server), any(), any());
+    verify(matrixHttpClient).joinRoom("!dm3" + server, TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient, times(MatrixAgentPusherService.MAX_ROOM_JOINS_PER_TURN)).joinRoom(anyString(), eq(TOKEN), any());
+    verify(matrixHttpClient, never()).joinRoom(eq("!dm12" + server), any(), any());
+
+    service.reconcileTurn(LOGIN, null, GATEWAY);
+    verify(matrixHttpClient).getJoinedRoomIds(TOKEN, SYNAPSE_TIMEOUT);
+    verify(matrixHttpClient, times(MatrixAgentPusherService.MAX_ROOM_JOINS_PER_TURN)).joinRoom(anyString(), eq(TOKEN), any());
   }
 
   /**
