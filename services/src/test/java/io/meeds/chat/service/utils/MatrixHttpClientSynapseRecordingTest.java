@@ -84,7 +84,6 @@ class MatrixHttpClientSynapseRecordingTest {
                                                                   "content/.m.rule.contains_user_name",
                                                                   "underride/.m.rule.call",
                                                                   "underride/.m.rule.encrypted_room_one_to_one",
-                                                                  "underride/.m.rule.room_one_to_one",
                                                                   "underride/.m.rule.message",
                                                                   "underride/.m.rule.encrypted",
                                                                   "underride/.im.vector.jitsi");
@@ -182,7 +181,8 @@ class MatrixHttpClientSynapseRecordingTest {
    * notify action; the rules the reconcile manages are exactly the notifying
    * underrides, the legacy name and room-mention overrides and the user-name
    * content rule, and the trigger and the invitation rule are read notifying
-   * and left alone.
+   * and left alone; the one-to-one rule, which pushes a worker its direct
+   * messages, is read notifying and kept enabled.
    */
   @Test
   void getPushRulesReadsTheDefaultRulesOfSynapse() throws Exception {
@@ -204,6 +204,9 @@ class MatrixHttpClientSynapseRecordingTest {
     MANAGED_RULE_IDS.forEach(id -> assertTrue(rules.get(id).enabled() && rules.get(id).notifying(), id));
     assertTrue(rules.get("override/.m.rule.is_user_mention").notifying());
     assertTrue(rules.get("override/.m.rule.invite_for_me").notifying());
+    MatrixPushRule oneToOne = rules.get("underride/.m.rule.room_one_to_one");
+    assertTrue(oneToOne.enabled() && oneToOne.notifying());
+    assertTrue(MatrixAgentPusherService.isKeptEnabledRule(oneToOne));
     assertFalse(rules.get("override/.m.rule.master").enabled());
     assertFalse(rules.get("override/.m.rule.suppress_notices").notifying());
   }
