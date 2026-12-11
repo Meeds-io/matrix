@@ -616,18 +616,7 @@ export default {
 
       const roomIndex = this.rooms?.findIndex(room => room.id === roomId);
       if (roomIndex === -1 || roomIndex == null) {
-        // a direct message opened by someone else since the page loaded: once
-        // its room is listed, the message is handled again to count it
-        this.addJoinedDirectRoom({detail: {roomId}}).then(listed => {
-          if (listed && this.getLocalRoomById(roomId)) {
-            this.seenEventIds.delete(message.event_id);
-            this.messageEventQueue.push(event);
-            return this.processNextMessageEvent();
-          }
-          // a room the list does not add never plays its waiting sound
-          this.soundPendingEventIds.delete(message.event_id);
-          return null;
-        }).catch(error => console.error('Error while listing the room of a message:', roomId, error));
+        this.handleOnceRoomListed(event);
         return;
       }
 
@@ -789,6 +778,27 @@ export default {
         });
         return merged;
       });
+    },
+    /**
+     * Handles again, once its room is listed, a message received in a room
+     * the list does not hold: a direct message opened by someone else since
+     * the page loaded. A room the list does not add drops the sound the
+     * message waits for.
+     *
+     * @param {CustomEvent} event the received message, carrying { roomId, message }
+     * @returns {void}
+     */
+    handleOnceRoomListed(event) {
+      const {roomId, message} = event.detail;
+      this.addJoinedDirectRoom({detail: {roomId}}).then(listed => {
+        if (listed && this.getLocalRoomById(roomId)) {
+          this.seenEventIds.delete(message.event_id);
+          this.messageEventQueue.push(event);
+          return this.processNextMessageEvent();
+        }
+        this.soundPendingEventIds.delete(message.event_id);
+        return null;
+      }).catch(error => console.error('Error while listing the room of a message:', roomId, error));
     },
     /**
      * Adds to the room list a direct message the current user joined, or got a

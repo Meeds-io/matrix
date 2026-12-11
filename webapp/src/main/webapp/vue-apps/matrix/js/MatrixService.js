@@ -781,6 +781,7 @@ async function requestRecordedRoom(roomId) {
       // refused while not recorded yet, or for good: only these are remembered
       refused = response.status === 403 || response.status === 404;
     } catch (error) {
+      // a network failure is retried, and never remembered as a refusal
       refused = false;
     }
   }
