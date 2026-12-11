@@ -766,7 +766,8 @@ async function requestRecordedRoom(roomId) {
   let refused = false;
   for (let attempt = 0; attempt <= RECORDED_ROOM_RETRY_DELAYS.length; attempt++) {
     if (attempt > 0) {
-      await delay(RECORDED_ROOM_RETRY_DELAYS[attempt - 1]);
+      // the attempts are sequential on purpose: each waits for the previous one
+      await delay(RECORDED_ROOM_RETRY_DELAYS[attempt - 1]); // NOSONAR
     }
     try {
       const response = await fetch(`/matrix/rest/matrix/byRoomId?roomId=${encodeURIComponent(roomId)}`, {
