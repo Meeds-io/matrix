@@ -112,6 +112,8 @@ export default {
     // rooms joined after the list loaded that the list does not add (not a
     // direct message): their messages do not ask the platform again
     unlistedRoomIds: new Set(),
+    // messages whose sound waited for their room to be listed
+    soundPendingEventIds: new Set(),
     userName: eXo?.env?.portal.userName,
     presenceInterval: null,
     isPresencePollingOwner: false,
@@ -539,9 +541,11 @@ export default {
             alertDismissCallback: () => localStorage.setItem(keyToCheck, 'false')
           }}));
         } else if (localStorage.getItem(keyToCheck) === 'true') {
-          // a room the list does not hold yet makes no sound
+          // a room the list does not hold yet plays the sound once it is listed
           const room = this.getLocalRoomById(roomId);
-          if (room && !room.muted
+          if (!room) {
+            this.soundPendingEventIds.add(message.event_id);
+          } else if (!room.muted
               && this.isUserStatusAvailable && this.isSoundOwner()) {
             this.$refs.messageAudio.play().catch((err) => {
               if (err.name === 'NotAllowedError'){
@@ -611,17 +615,21 @@ export default {
         // its room is listed, the message is handled again to count it
         this.addJoinedDirectRoom({detail: {roomId}}).then(listed => {
           if (listed && this.getLocalRoomById(roomId)) {
-            // the sound skipped while the room was not listed plays now, under
-            // the user's choice (asking for it again is left to the first pass)
-            if (localStorage.getItem('matrix_allow_bip') === 'true') {
-              this.enableAndPlayBipSound(event);
-            }
             this.seenEventIds.delete(message.event_id);
             this.messageEventQueue.push(event);
             this.processNextMessageEvent();
+          } else {
+            // a room the list does not add never plays its waiting sound
+            this.soundPendingEventIds.delete(message.event_id);
           }
         });
         return;
+      }
+
+      if (this.soundPendingEventIds.delete(message.event_id)) {
+        // the room is listed now: the sound its message waited for plays,
+        // under the user's choice at this moment
+        this.enableAndPlayBipSound(event);
       }
 
       const isNewMessageFromOtherUser = matrixUserId !== message.sender;
