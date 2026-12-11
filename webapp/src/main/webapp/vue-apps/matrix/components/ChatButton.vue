@@ -179,6 +179,7 @@ export default {
     document.addEventListener('matrix-message-deleted', this.messageDeleted);
     document.addEventListener(this.$chatConstants.ACTION_OPEN_CHAT_ROOM, this.openRoom);
     document.addEventListener(this.$chatConstants.ACTION_OPEN_CHAT_DRAWER, this.openDrawer);
+    document.addEventListener(this.$chatConstants.ACTION_OWN_ROOM_JOINED, this.addJoinedDirectRoom);
     document.addEventListener(this.$chatConstants.CHAT_TOTAL_UNREAD_REQUEST, this.announceTotalUnread);
     document.addEventListener(this.$chatConstants.CHAT_READY_REQUEST, this.announceReady);
     document.addEventListener(this.$chatConstants.ACTION_SHARE_IN_CHAT, this.shareInChat);
@@ -215,6 +216,7 @@ export default {
     document.removeEventListener('matrix-message-reaction-added', this.reactionReceived);
     document.removeEventListener(this.$chatConstants.ACTION_OPEN_CHAT_ROOM, this.openRoom);
     document.removeEventListener(this.$chatConstants.ACTION_OPEN_CHAT_DRAWER, this.openDrawer);
+    document.removeEventListener(this.$chatConstants.ACTION_OWN_ROOM_JOINED, this.addJoinedDirectRoom);
     document.removeEventListener(this.$chatConstants.CHAT_TOTAL_UNREAD_REQUEST, this.announceTotalUnread);
     document.removeEventListener(this.$chatConstants.CHAT_READY_REQUEST, this.announceReady);
     document.removeEventListener(this.$chatConstants.ACTION_SHARE_IN_CHAT, this.shareInChat);
@@ -601,6 +603,15 @@ export default {
 
       const roomIndex = this.rooms?.findIndex(room => room.id === roomId);
       if (roomIndex === -1 || roomIndex == null) {
+        // a direct message opened by someone else since the page loaded: once
+        // its room is listed, the message is handled again to count it
+        this.addJoinedDirectRoom({detail: {roomId}}).then(listed => {
+          if (listed && this.getLocalRoomById(roomId)) {
+            this.seenEventIds.delete(message.event_id);
+            this.messageEventQueue.push(event);
+            this.processNextMessageEvent();
+          }
+        });
         return;
       }
 
@@ -756,6 +767,35 @@ export default {
         });
         return merged;
       });
+    },
+    /**
+     * Adds to the room list a direct message the current user joined, or got a
+     * message in, after the list was loaded: without it the conversation
+     * shows only after a reload. The platform is asked for the room: it may
+     * record it a few seconds after the chat server created it (see the
+     * service's getRecordedRoom). Only a direct message is added: a space room
+     * missing from the list is one whose chat the list leaves out.
+     *
+     * @param {CustomEvent} event carrying { roomId }, the full Matrix room id
+     * @returns {Promise<boolean>} true when the list holds the room once done
+     */
+    async addJoinedDirectRoom(event) {
+      const roomId = event?.detail?.roomId;
+      if (!roomId || this.loading || !this.rooms) {
+        return false;
+      }
+      if (this.getLocalRoomById(roomId)) {
+        return true;
+      }
+      const room = await this.$matrixService.getRecordedRoom(roomId);
+      if (!room?.directChat || room.id !== roomId) {
+        return false;
+      }
+      if (!this.getLocalRoomById(roomId)) {
+        // the message that brought the room counts its unread messages
+        this.rooms = [{...room, unreadMessages: 0}, ...this.rooms];
+      }
+      return true;
     },
     addRoomIfNotExists(room) {
       if (!room?.id) {

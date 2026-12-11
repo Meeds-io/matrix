@@ -56,6 +56,14 @@ export const chatConstants = {
   ACTION_OPEN_CHAT_DRAWER: 'meeds-chat-open-drawer',
 
   /**
+   * Dispatched on `document` by the sync loop when the current user joins a
+   * room after the page loaded, on their own or because the chat server
+   * accepted an invitation for them: detail = { roomId }, the full Matrix room
+   * id. The room list adds the room when it does not hold it yet.
+   */
+  ACTION_OWN_ROOM_JOINED: 'meeds-chat-own-room-joined',
+
+  /**
    * Announces the total unread messages count on `document`, so a display
    * outside the chat application can mirror it. The count is authoritative in
    * the browser: it is derived from the Matrix client sync state and never
