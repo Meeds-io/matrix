@@ -443,19 +443,22 @@ export default {
     async refreshUserStatus() {
       this.getUserStatus();
       if (this.rooms?.length) {
-        this.rooms = await Promise.all(
-          this.rooms.map(async room => {
-            if (room.directChat && room.dmMemberId) {
-              const userData = await this.$userStateService.getUserStatus(room.dmMemberId);
-              this.$root.channel.postMessage({
-                type: 'user-status-updated',
-                payload: {userId: room.dmMemberId, status: userData?.status}
-              });
-              return {...room, presence: userData?.status};
-            }
-            return room;
-          })
-        );
+        // the statuses are read first, then set on the list as it is once
+        // they arrive: a room added or updated meanwhile is kept
+        const memberIds = [...new Set(this.rooms
+          .filter(room => room.directChat && room.dmMemberId)
+          .map(room => room.dmMemberId))];
+        const statuses = new Map(await Promise.all(memberIds.map(async memberId => {
+          const userData = await this.$userStateService.getUserStatus(memberId);
+          this.$root.channel.postMessage({
+            type: 'user-status-updated',
+            payload: {userId: memberId, status: userData?.status}
+          });
+          return [memberId, userData?.status];
+        })));
+        this.rooms = this.rooms.map(room => (room.directChat && statuses.has(room.dmMemberId)
+          ? {...room, presence: statuses.get(room.dmMemberId)}
+          : room));
       }
     },
     handleCurrentUserStatusUpdated({detail: {userId, status}}) {
