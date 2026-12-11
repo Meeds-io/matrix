@@ -29,6 +29,13 @@ const EVENTS_NOT_FOUND_SEPARATOR = '|';
 const ROOM_BY_ID_ERROR = 'Get Room by Room Id : the request failed';
 const PUSH_APP_ID = 'exo.matrix.app';
 const PUSH_APP_DISPLAY_NAME = 'Meeds application';
+// The platform records a direct message only after the chat server has created
+// it: a room that arrives through the sync first is asked again after these delays
+const RECORDED_ROOM_RETRY_DELAYS = [1000, 2000, 4000];
+// A room still unknown after the last attempt is not asked again for this long
+const UNAVAILABLE_ROOM_TTL = 10 * 60 * 1000;
+const pendingRoomRequests = new Map();
+const unavailableRooms = new Map();
 
 
 export function checkAuthenticationTypes() {
@@ -387,6 +394,9 @@ export async function processEvents(response, isInitialSync) {
             // room list is loaded from the same state, nothing is joined by them
             if (!isInitialSync && localStorage.getItem('matrix_user_id') !== e.sender) {
               getRoomById(roomId).then(roomItem => {
+                // null when the platform does not give it: not recorded yet, or not
+                // visible to the current user. A direct message is then added by
+                // the room list once recorded (ACTION_OWN_ROOM_JOINED)
                 if (roomItem) {
                   document.dispatchEvent(new CustomEvent('matrix-joined-room', { detail: roomItem }));
                 }
@@ -394,6 +404,10 @@ export async function processEvents(response, isInitialSync) {
                 // a room that cannot be read now is not announced
                 console.error('Error reading the room of a member who joined', error);
               });
+            } else if (!isInitialSync && e.state_key === e.sender) {
+              // the current user joined, on their own or by an invitation the
+              // chat server accepted for them: the room list may not know it yet
+              document.dispatchEvent(new CustomEvent(chatConstants.ACTION_OWN_ROOM_JOINED, { detail: { roomId } }));
             }
           }
         } else if (e.type === 'io.meeds.unseen-data-reset') {
@@ -849,6 +863,61 @@ export async function getRoomById(roomId) {
     return resp.json();
   }
   throw new Error(ROOM_BY_ID_ERROR);
+}
+
+/**
+ * Gets a room the current user has just joined or just received a message in,
+ * which the platform may not have recorded yet: the web chat creates a direct
+ * message on the chat server first and records it right after, so the other
+ * participant's sync can bring the room before the platform knows it.
+ * <p>
+ * A refused or failed request is tried again after each of the retry delays
+ * (1, 2 then 4 seconds). A room still unavailable after the last one is not
+ * asked again for 10 minutes, so a room the user may not see (a space room
+ * whose chat is not authorized) costs one series of requests, not one per
+ * message. Concurrent calls for one room share one series.
+ *
+ * @param {string} roomId the full Matrix room id, as the sync gives it
+ * @returns {Promise<Object|null>} the room as the room list holds it, or null
+ *          when the platform still does not give it; never rejected
+ */
+export function getRecordedRoom(roomId) {
+  if (!roomId) {
+    return Promise.resolve(null);
+  }
+  const unavailableSince = unavailableRooms.get(roomId);
+  if (unavailableSince && Date.now() - unavailableSince < UNAVAILABLE_ROOM_TTL) {
+    return Promise.resolve(null);
+  }
+  if (pendingRoomRequests.has(roomId)) {
+    return pendingRoomRequests.get(roomId);
+  }
+  const request = requestRecordedRoom(roomId).finally(() => pendingRoomRequests.delete(roomId));
+  pendingRoomRequests.set(roomId, request);
+  return request;
+}
+
+/**
+ * Asks the platform for a room, then again after each retry delay until it
+ * answers, and records the room as unavailable when it never does.
+ *
+ * @param {string} roomId the full Matrix room id
+ * @returns {Promise<Object|null>} the room, or null after the last attempt
+ */
+async function requestRecordedRoom(roomId) {
+  for (let attempt = 0; attempt <= RECORDED_ROOM_RETRY_DELAYS.length; attempt++) {
+    // a room the platform does not know yet (null) is asked again as a failed request is
+    const room = await getRoomById(roomId).catch(() => null);
+    if (room) {
+      unavailableRooms.delete(roomId);
+      return room;
+    }
+    if (attempt < RECORDED_ROOM_RETRY_DELAYS.length) {
+      await delay(RECORDED_ROOM_RETRY_DELAYS[attempt]);
+    }
+  }
+  unavailableRooms.set(roomId, Date.now());
+  return null;
 }
 
 export async function startMatrixSyncLoop(matrixFilterId) {

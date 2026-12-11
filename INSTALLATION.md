@@ -210,6 +210,28 @@ listeners:
 > firewalling port 8448 — is recommended unless you specifically need
 > cross-homeserver federation.
 
+**Auto-accept one-to-one invitations** — required. A one-to-one conversation
+is opened by creating its room and *inviting* the other person, whether it
+starts from the web chat or from the platform (an agent's direct message).
+The platform joins a digital worker it invites, never a person. Without this
+setting an invited person is never joined: the conversation does not show
+in their chat and they cannot answer it. Synapse's built-in setting accepts
+these invitations on the recipient's behalf:
+
+```yaml
+auto_accept_invites:
+  enabled: true
+  only_for_direct_messages: true
+  only_from_local_users: true
+```
+
+Keep both restrictions: invitations to group rooms and from other homeservers
+stay for the user to accept. A deployment that already loads the
+`synapse-auto-accept-invite` module with the same two restrictions needs
+nothing more. To check it, open a conversation from one user to another
+while the second has the chat open: it appears in their list without a
+reload, and their reply reaches the first user.
+
 ## Step 3 — Reverse proxy (same-origin routing)
 
 nginx example putting the eXo portal and Synapse's Client-Server API on the
