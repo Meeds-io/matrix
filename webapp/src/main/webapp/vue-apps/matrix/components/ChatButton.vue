@@ -622,12 +622,12 @@ export default {
           if (listed && this.getLocalRoomById(roomId)) {
             this.seenEventIds.delete(message.event_id);
             this.messageEventQueue.push(event);
-            this.processNextMessageEvent();
-          } else {
-            // a room the list does not add never plays its waiting sound
-            this.soundPendingEventIds.delete(message.event_id);
+            return this.processNextMessageEvent();
           }
-        });
+          // a room the list does not add never plays its waiting sound
+          this.soundPendingEventIds.delete(message.event_id);
+          return null;
+        }).catch(error => console.error('Error while listing the room of a message:', roomId, error));
         return;
       }
 
