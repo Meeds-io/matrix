@@ -725,8 +725,9 @@ public class MatrixService {
         || identityManager.getOrCreateUserIdentity(directMessagingRoom.getSecondParticipant()) == null) {
       throw new IllegalArgumentException("The ids of the room participants should be valid user identity ids");
     }
-    if (isRoomIdRecorded(directMessagingRoom.getRoomId())) {
-      throw new ObjectAlreadyExistsException("The room %s is already recorded".formatted(directMessagingRoom.getRoomId()));
+    if (isRoomIdInUse(directMessagingRoom.getRoomId())) {
+      throw new ObjectAlreadyExistsException("The room %s, or one whose id overlaps it, is already recorded"
+          .formatted(directMessagingRoom.getRoomId()));
     }
     Room matrixRoom = matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant);
     if (matrixRoom == null) {
@@ -738,27 +739,6 @@ public class MatrixService {
     } else {
       throw new ObjectAlreadyExistsException("A direct messaging room is already created for the users %s and %s".formatted(firstParticipant,
                                                                                                                             secondParticipant));
-    }
-  }
-
-  /**
-   * Tells whether a Matrix room id is already recorded, both ids normalised:
-   * a second row with the same id would make the single-result room lookup
-   * fail for that room. A lookup that fails counts as recorded.
-   *
-   * @param roomId the Matrix room id, local or full; none is never recorded
-   * @return true when a room with that id is recorded, enabled or not
-   */
-  private boolean isRoomIdRecorded(String roomId) {
-    if (StringUtils.isBlank(roomId)) {
-      return false;
-    }
-    try {
-      Room recorded = getById(roomId, true);
-      return recorded != null && extractRoomId(recorded.getRoomId()).equals(extractRoomId(roomId));
-    } catch (Exception e) {
-      LOG.warn("Room {} could not be looked up, so it is not recorded again", roomId, e);
-      return true;
     }
   }
 

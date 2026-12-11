@@ -268,8 +268,10 @@ class MatrixServiceTest extends MatrixBaseTest {
 
   /**
    * A room id already recorded is never recorded again for another pair, in
-   * its full or local form: a second row would make the room's lookup fail.
-   * Mutant: the recorded-id check dropped.
+   * its full or local form, nor an id that extends it, one it extends or one
+   * that differs by case: the room lookup matches a prefix, so a second row
+   * overlapping the first would make that lookup fail.
+   * Mutants: the recorded-id check dropped, an exact-match check in its place.
    *
    * @throws ObjectAlreadyExistsException never for the first pair
    */
@@ -287,6 +289,12 @@ class MatrixServiceTest extends MatrixBaseTest {
     second.setSecondParticipant("paul");
     assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
     second.setRoomId("!recordedOnceRoomId");
+    assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
+    second.setRoomId("!recordedOnceRoomIdX:matrix.exo.tn");
+    assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
+    second.setRoomId("!recordedOnce");
+    assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
+    second.setRoomId("!RECORDEDONCEROOMID:matrix.exo.tn");
     assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
   }
 
