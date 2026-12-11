@@ -109,6 +109,9 @@ export default {
     messageEventQueue: [],
     processingMessageQueue: false,
     seenEventIds: new Map(),
+    // rooms joined after the list loaded that the list does not add (not a
+    // direct message): their messages do not ask the platform again
+    unlistedRoomIds: new Set(),
     userName: eXo?.env?.portal.userName,
     presenceInterval: null,
     isPresencePollingOwner: false,
@@ -774,21 +777,26 @@ export default {
      * shows only after a reload. The platform is asked for the room: it may
      * record it a few seconds after the chat server created it (see the
      * service's getRecordedRoom). Only a direct message is added: a space room
-     * missing from the list is one whose chat the list leaves out.
+     * joined after the list loaded still shows after a reload only, and its
+     * id is kept so that its messages do not ask the platform again.
      *
      * @param {CustomEvent} event carrying { roomId }, the full Matrix room id
      * @returns {Promise<boolean>} true when the list holds the room once done
      */
     async addJoinedDirectRoom(event) {
       const roomId = event?.detail?.roomId;
-      if (!roomId || this.loading || !this.rooms) {
+      if (!roomId || this.loading || !this.rooms || this.unlistedRoomIds.has(roomId)) {
         return false;
       }
       if (this.getLocalRoomById(roomId)) {
         return true;
       }
       const room = await this.$matrixService.getRecordedRoom(roomId);
-      if (!room?.directChat || room.id !== roomId) {
+      if (!room) {
+        return false;
+      }
+      if (!room.directChat || room.id !== roomId) {
+        this.unlistedRoomIds.add(roomId);
         return false;
       }
       if (!this.getLocalRoomById(roomId)) {
