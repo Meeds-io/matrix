@@ -539,8 +539,9 @@ export default {
             alertDismissCallback: () => localStorage.setItem(keyToCheck, 'false')
           }}));
         } else if (localStorage.getItem(keyToCheck) === 'true') {
-          const roomIndex = this.rooms?.findIndex(room => room.id === roomId);
-          if (Number.isInteger(roomIndex) && !this.rooms[roomIndex].muted
+          // a room the list does not hold yet makes no sound
+          const room = this.getLocalRoomById(roomId);
+          if (room && !room.muted
               && this.isUserStatusAvailable && this.isSoundOwner()) {
             this.$refs.messageAudio.play().catch((err) => {
               if (err.name === 'NotAllowedError'){
@@ -776,7 +777,8 @@ export default {
      * message in, after the list was loaded: without it the conversation
      * shows only after a reload. The platform is asked for the room: it may
      * record it a few seconds after the chat server created it (see the
-     * service's getRecordedRoom). Only a direct message is added: a space room
+     * service's getRecordedRoom). Only a direct message is added, and only
+     * while direct messages are enabled, as when the list loads: a space room
      * joined after the list loaded still shows after a reload only, and its
      * id is kept so that its messages do not ask the platform again.
      *
@@ -785,7 +787,10 @@ export default {
      */
     async addJoinedDirectRoom(event) {
       const roomId = event?.detail?.roomId;
-      if (!roomId || this.loading || !this.rooms || this.unlistedRoomIds.has(roomId)) {
+      // `meedsChat` is a const in the head template, out of reach of `window`
+      const directMessagesEnabled = typeof meedsChat !== 'undefined' && !!meedsChat.privateRoomsEnabled;
+      if (!roomId || !this.roomsChecked || !this.rooms || !directMessagesEnabled
+          || this.unlistedRoomIds.has(roomId)) {
         return false;
       }
       if (this.getLocalRoomById(roomId)) {
