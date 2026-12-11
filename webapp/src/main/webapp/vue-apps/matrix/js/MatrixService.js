@@ -337,9 +337,12 @@ export async function processEvents(response, isInitialSync) {
                 // not recorded yet, or not visible to the current user: a direct
                 // message is added by the room list once recorded (ACTION_OWN_ROOM_JOINED)
               });
-            } else if (!isInitialSync && e.state_key === e.sender) {
+            } else if (!isInitialSync && e.state_key === e.sender
+                && e.unsigned?.prev_content?.membership !== 'join') {
               // the current user joined, on their own or by an invitation the
-              // chat server accepted for them: the room list may not know it yet
+              // chat server accepted for them: the room list may not know it
+              // yet. A profile change re-sends a join over the previous one in
+              // every room: that one is not announced
               document.dispatchEvent(new CustomEvent(chatConstants.ACTION_OWN_ROOM_JOINED, { detail: { roomId } }));
             }
           }
@@ -726,10 +729,11 @@ export function getRoomById(roomId) {
  * participant's sync can bring the room before the platform knows it.
  * <p>
  * A refused or failed request is tried again after each of the retry delays
- * (1, 2 then 4 seconds). A room still unavailable after the last one is not
- * asked again for 10 minutes, so a room the user may not see (a space room
- * whose chat is not authorized) costs one series of requests, not one per
- * message. Concurrent calls for one room share one series.
+ * (1, 2 then 4 seconds). A room still refused after the last one is not asked
+ * again for 10 minutes, so a room the user may not see (a space room whose
+ * chat is disabled) costs one series of requests, not one per message; a
+ * series that ends on a network or server error is not remembered, and the
+ * next message asks again. Concurrent calls for one room share one series.
  *
  * @param {string} roomId the full Matrix room id, as the sync gives it
  * @returns {Promise<Object|null>} the room as the room list holds it, or null
@@ -759,18 +763,28 @@ export function getRecordedRoom(roomId) {
  * @returns {Promise<Object|null>} the room, or null after the last attempt
  */
 async function requestRecordedRoom(roomId) {
+  let refused = false;
   for (let attempt = 0; attempt <= RECORDED_ROOM_RETRY_DELAYS.length; attempt++) {
-    try {
-      const room = await getRoomById(roomId);
-      unavailableRooms.delete(roomId);
-      return room;
-    } catch (error) {
-      if (attempt === RECORDED_ROOM_RETRY_DELAYS.length) {
-        unavailableRooms.set(roomId, Date.now());
-        return null;
-      }
-      await delay(RECORDED_ROOM_RETRY_DELAYS[attempt]);
+    if (attempt > 0) {
+      await delay(RECORDED_ROOM_RETRY_DELAYS[attempt - 1]);
     }
+    try {
+      const response = await fetch(`/matrix/rest/matrix/byRoomId?roomId=${encodeURIComponent(roomId)}`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (response.ok) {
+        unavailableRooms.delete(roomId);
+        return await response.json();
+      }
+      // refused while not recorded yet, or for good: only these are remembered
+      refused = response.status === 403 || response.status === 404;
+    } catch (error) {
+      refused = false;
+    }
+  }
+  if (refused) {
+    unavailableRooms.set(roomId, Date.now());
   }
   return null;
 }
