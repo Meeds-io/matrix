@@ -266,6 +266,30 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertEquals(directMessagingRoom.getRoomId(), createdRoom.getRoomId());
   }
 
+  /**
+   * A room id already recorded is never recorded again for another pair, in
+   * its full or local form: a second row would make the room's lookup fail.
+   * Mutant: the recorded-id check dropped.
+   *
+   * @throws ObjectAlreadyExistsException never for the first pair
+   */
+  @Test
+  void createDirectMessagingRoomRefusesARecordedRoomId() throws ObjectAlreadyExistsException {
+    Room first = new Room();
+    first.setRoomId("!recordedOnceRoomId:matrix.exo.tn");
+    first.setFirstParticipant("demo");
+    first.setSecondParticipant("raul");
+    matrixService.createDirectMessagingRoom(first);
+
+    Room second = new Room();
+    second.setRoomId("!recordedOnceRoomId:matrix.exo.tn");
+    second.setFirstParticipant("demo");
+    second.setSecondParticipant("paul");
+    assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
+    second.setRoomId("!recordedOnceRoomId");
+    assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(second));
+  }
+
   @Test
   void getUserConversations() throws Exception {
     // A space "demo" is a member of -> exposed as a "space" conversation

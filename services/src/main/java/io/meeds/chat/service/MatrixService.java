@@ -725,6 +725,9 @@ public class MatrixService {
         || identityManager.getOrCreateUserIdentity(directMessagingRoom.getSecondParticipant()) == null) {
       throw new IllegalArgumentException("The ids of the room participants should be valid user identity ids");
     }
+    if (isRoomIdRecorded(directMessagingRoom.getRoomId())) {
+      throw new ObjectAlreadyExistsException("The room %s is already recorded".formatted(directMessagingRoom.getRoomId()));
+    }
     Room matrixRoom = matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant);
     if (matrixRoom == null) {
       Room room = matrixRoomStorage.saveDirectMessagingRoom(directMessagingRoom.getFirstParticipant(),
@@ -735,6 +738,27 @@ public class MatrixService {
     } else {
       throw new ObjectAlreadyExistsException("A direct messaging room is already created for the users %s and %s".formatted(firstParticipant,
                                                                                                                             secondParticipant));
+    }
+  }
+
+  /**
+   * Tells whether a Matrix room id is already recorded, both ids normalised:
+   * a second row with the same id would make the single-result room lookup
+   * fail for that room. A lookup that fails counts as recorded.
+   *
+   * @param roomId the Matrix room id, local or full; none is never recorded
+   * @return true when a room with that id is recorded, enabled or not
+   */
+  private boolean isRoomIdRecorded(String roomId) {
+    if (StringUtils.isBlank(roomId)) {
+      return false;
+    }
+    try {
+      Room recorded = getById(roomId, true);
+      return recorded != null && extractRoomId(recorded.getRoomId()).equals(extractRoomId(roomId));
+    } catch (Exception e) {
+      LOG.warn("Room {} could not be looked up, so it is not recorded again", roomId, e);
+      return true;
     }
   }
 
@@ -929,17 +953,19 @@ public class MatrixService {
   }
 
   /**
-   * Tells whether an account is known to be a person: its kind was read and
-   * no add-on declares it. False for a digital worker and when the kind
-   * cannot be read.
+   * Tells whether an account is known to be a person: its kind, computed
+   * from its live memberships, is none an add-on declares. False for a
+   * digital worker and when the kind cannot be computed, so that its room
+   * is checked. The kind kept on the profile is not read: it is written only
+   * when a membership is saved, so a worker whose membership predates it
+   * would read as a person.
    *
    * @param userName the login
    * @return true for an account read as a person
    */
   private boolean isKnownPerson(String userName) {
     try {
-      Identity identity = identityManager.getOrCreateUserIdentity(userName);
-      return identity != null && accountKindService.getDisplayedKind(identity) == null;
+      return accountKindService.computeAccountKind(userName) == null;
     } catch (Exception e) {
       LOG.debug("Account kind of {} could not be read", userName, e);
       return false;
@@ -948,15 +974,15 @@ public class MatrixService {
 
   /**
    * Tells whether an account is a digital worker: an account of a kind an
-   * add-on declares, read from its profile. False when it cannot be read.
+   * add-on declares, computed from its live memberships, never from the kind
+   * kept on its profile. False when it cannot be computed.
    *
    * @param userName the login
    * @return true for a digital worker
    */
   private boolean isDigitalWorker(String userName) {
     try {
-      Identity identity = identityManager.getOrCreateUserIdentity(userName);
-      return identity != null && accountKindService.getDisplayedKind(identity) != null;
+      return accountKindService.computeAccountKind(userName) != null;
     } catch (Exception e) {
       LOG.debug("Account kind of {} could not be read", userName, e);
       return false;

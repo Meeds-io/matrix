@@ -112,7 +112,9 @@ class MatrixServiceDigitalWorkerJoinTest {
     Identity worker = new Identity("eva-worker");
     lenient().when(identityManager.getOrCreateUserIdentity("mary")).thenReturn(mary);
     lenient().when(identityManager.getOrCreateUserIdentity("eva-worker")).thenReturn(worker);
-    lenient().when(accountKindService.getDisplayedKind(worker)).thenReturn("digitalWorker");
+    // the kind kept on the worker's profile is unset: only its live memberships say it is a worker
+    lenient().when(accountKindService.getDisplayedKind(worker)).thenReturn(null);
+    lenient().when(accountKindService.computeAccountKind("eva-worker")).thenReturn("digitalWorker");
     previousAsync = PropertyManager.getProperty(MATRIX_ASYNC_ENABLED);
     PropertyManager.setProperty(MATRIX_ASYNC_ENABLED, "false");
   }
@@ -164,8 +166,10 @@ class MatrixServiceDigitalWorkerJoinTest {
    * someone else is in is refused, nothing posted, and so is the message of
    * an account whose kind cannot be read; a person's direct message is not
    * checked.
+   * The worker's kind is computed from its memberships, its profile's kind
+   * being unset.
    * Mutants: the check dropped, the check applied to persons, an unreadable
-   * kind taken as a person.
+   * kind taken as a person, the kind read from the profile.
    *
    * @throws Exception never
    */
@@ -183,7 +187,7 @@ class MatrixServiceDigitalWorkerJoinTest {
     // the person's message read no members: only the worker's first one did
     verify(matrixService, times(1)).holdsOnlyItsParticipants(room);
 
-    when(identityManager.getOrCreateUserIdentity("zoe")).thenThrow(new IllegalStateException("unreadable"));
+    when(accountKindService.computeAccountKind("zoe")).thenThrow(new IllegalStateException("unreadable"));
     assertThrows(IllegalAccessException.class, () -> matrixService.sendDirectMessage("zoe", "mary", "Hi Mary"));
     verify(matrixService, never()).sendMessage(eq("zoe"), anyString(), anyString());
 
@@ -260,7 +264,7 @@ class MatrixServiceDigitalWorkerJoinTest {
    */
   @Test
   void personsSpaceRoomsAndUnreadableKindsJoinNobody() throws Exception {
-    when(identityManager.getOrCreateUserIdentity("zoe")).thenThrow(new IllegalStateException("unreadable"));
+    when(accountKindService.computeAccountKind("zoe")).thenThrow(new IllegalStateException("unreadable"));
     Room spaceRoom = directRoom("mary", "eva-worker");
     spaceRoom.setSpaceId(12L);
     Room noId = directRoom("mary", "eva-worker");
