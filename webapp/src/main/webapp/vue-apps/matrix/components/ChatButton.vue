@@ -598,6 +598,8 @@ export default {
     },
     async handleMessageReceivedEvent(event) {
       if (this.loading || !this.rooms) {
+        // a message dropped here never plays the sound it waited for
+        this.soundPendingEventIds.delete(event?.detail?.message?.event_id);
         return;
       }
       const {roomId, message} = event.detail || {};
