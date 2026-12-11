@@ -611,6 +611,11 @@ export default {
         // its room is listed, the message is handled again to count it
         this.addJoinedDirectRoom({detail: {roomId}}).then(listed => {
           if (listed && this.getLocalRoomById(roomId)) {
+            // the sound skipped while the room was not listed plays now, under
+            // the user's choice (asking for it again is left to the first pass)
+            if (localStorage.getItem('matrix_allow_bip') === 'true') {
+              this.enableAndPlayBipSound(event);
+            }
             this.seenEventIds.delete(message.event_id);
             this.messageEventQueue.push(event);
             this.processNextMessageEvent();
