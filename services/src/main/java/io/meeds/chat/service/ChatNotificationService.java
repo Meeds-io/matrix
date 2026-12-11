@@ -583,7 +583,7 @@ public class ChatNotificationService {
       }
       return room;
     } catch (Exception e) {
-      LOG.debug("Room {} could not be resolved", roomId, e);
+      LOG.warn("Room {} could not be resolved, so it gets no worker push", roomId, e);
       return null;
     }
   }
@@ -605,7 +605,7 @@ public class ChatNotificationService {
       }
       return room;
     } catch (Exception e) {
-      LOG.debug("Room {} could not be resolved", roomId, e);
+      LOG.warn("Room {} could not be resolved, so it gets no worker push", roomId, e);
       return null;
     }
   }
