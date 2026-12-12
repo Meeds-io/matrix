@@ -914,6 +914,10 @@ public class MatrixRest implements ResourceContainer {
           identity = identityManager.getOrCreateUserIdentity(matrixRoom.getFirstParticipant());
         }
         if (identity != null) {
+          // a recorded pair the caller belongs to is a direct message, whatever
+          // member count the client computed: its sync lazy-loads members, so a
+          // room the caller joined but never wrote in carries only the other one
+          room.setDirectChat(true);
           room.setName(identity.getProfile().getFullName());
           room.setAvatarUrl(identity.getProfile().getAvatarUrl());
           room.setUserId(identity.getRemoteId());
