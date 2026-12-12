@@ -23,6 +23,7 @@ import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_SERVER_NAME;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -289,6 +290,72 @@ class MatrixRestTest {
                                                                                .contentType(MediaType.APPLICATION_JSON)
                                                                                .content(asJsonString(roomsList)));
     response1.andExpect(status().isOk());
+  }
+
+  /**
+   * A recorded direct message the caller belongs to stays in the list even when
+   * the client counted one member only: its sync lazy-loads members, so a room
+   * the caller joined but never wrote in (a digital worker's message) carries
+   * the other member alone (EXO-97362). Mutant: the {@code setDirectChat(true)}
+   * of a recorded pair removed, which drops the room as a space-less room.
+   */
+  @Test
+  void testProcessRoomsKeepsARecordedDirectMessageTheClientCountedAlone() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    RoomEntity workerRoomEntity = createRoomEntity(5);
+    workerRoomEntity.setName("Empty Room");
+    workerRoomEntity.setDirectChat(false);
+    workerRoomEntity.setMembers(List.of(new Member("3", "nova", "@nova:matrix.meeds.tn", "Nova", "/avatar/nova", 0L)));
+    Room workerRoom = new Room();
+    workerRoom.setRoomId("!testRoom5:matrix.meeds.tn");
+    workerRoom.setFirstParticipant("nova");
+    workerRoom.setSecondParticipant(SIMPLE_USER);
+    workerRoom.setStatus(RoomStatus.ENABLED.name());
+    createUserIdentity("nova");
+    when(matrixService.getById("!testRoom5", true)).thenReturn(workerRoom);
+    when(spaceService.getMemberSpacesIds(SIMPLE_USER, 0, -1)).thenReturn(new ArrayList<>());
+    RoomList roomsList = new RoomList();
+    roomsList.setRooms(List.of(workerRoomEntity));
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/processRooms").with(simpleUser())
+                                                                              .contentType(MediaType.APPLICATION_JSON)
+                                                                              .content(asJsonString(roomsList)));
+    response.andExpect(status().isOk());
+    RoomList result = fromJsonString(response.andReturn().getResponse().getContentAsString(), RoomList.class);
+    assertNotNull(result);
+    assertEquals(1, result.getRooms().size());
+    assertTrue(result.getRooms().get(0).isDirectChat());
+    assertEquals("nova", result.getRooms().get(0).getDmMemberId());
+  }
+
+  /**
+   * A recorded pair the caller is not part of is not made a direct message for
+   * them: the room keeps the client's kind and, having no space, is dropped
+   * (EXO-97362). Mutant: the {@code setDirectChat(true)} moved out of the
+   * participant check, which lists another pair's room.
+   */
+  @Test
+  void testProcessRoomsDoesNotListAnotherPairsRecordedDirectMessage() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    RoomEntity otherRoomEntity = createRoomEntity(6);
+    otherRoomEntity.setDirectChat(false);
+    Room otherRoom = new Room();
+    otherRoom.setRoomId("!testRoom6:matrix.meeds.tn");
+    otherRoom.setFirstParticipant("root");
+    otherRoom.setSecondParticipant("user2");
+    otherRoom.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.getById("!testRoom6", true)).thenReturn(otherRoom);
+    when(spaceService.getMemberSpacesIds(SIMPLE_USER, 0, -1)).thenReturn(new ArrayList<>());
+    RoomList roomsList = new RoomList();
+    roomsList.setRooms(List.of(otherRoomEntity));
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/processRooms").with(simpleUser())
+                                                                              .contentType(MediaType.APPLICATION_JSON)
+                                                                              .content(asJsonString(roomsList)));
+    response.andExpect(status().isOk());
+    RoomList result = fromJsonString(response.andReturn().getResponse().getContentAsString(), RoomList.class);
+    assertNotNull(result);
+    assertEquals(0, result.getRooms().size());
   }
 
   private void createUserIdentity(String userName) {
