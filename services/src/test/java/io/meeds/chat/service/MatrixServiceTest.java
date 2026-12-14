@@ -18,6 +18,9 @@
  */
 package io.meeds.chat.service;
 
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.util.Date;
 import io.meeds.chat.MatrixBaseTest;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.ChatConversation;
@@ -73,6 +76,7 @@ import java.util.Map;
 import static io.meeds.chat.service.utils.MatrixConstants.CHAT_SETTINGS;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_CONNECTION_RETRY_ATTEMPTS;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_CONNECTION_RETRY_DELAY;
+import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_JWT_SECRET;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_SERVER_NAME;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_RESTRICTED_USERS_GROUP;
 import static io.meeds.chat.service.utils.MatrixConstants.SPACE_CHAT_AUTHORIZED;
@@ -92,6 +96,60 @@ class MatrixServiceTest extends MatrixBaseTest {
   IdentityManager identityManager;
 
 
+
+  @Test
+  void jwtSessionTokenSignedWithCurrentSecretIsValid() {
+    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john")));
+    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john doe@x")));
+  }
+
+  @Test
+  void expiredJwtSessionTokenIsNotValid() {
+    String secret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
+    String expiredToken = Jwts.builder()
+                              .subject("john")
+                              .expiration(new Date(System.currentTimeMillis() - 60_000))
+                              .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                              .compact();
+
+    assertFalse(matrixService.isValidJWTSessionToken(expiredToken));
+  }
+
+  @Test
+  void jwtSessionTokenSignedWithPreviousSecretIsNotValid() {
+    String currentSecret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
+    try {
+      PropertyManager.setProperty(MATRIX_JWT_SECRET, "a-previous-secret-of-at-least-thirty-two-bytes");
+      String tokenFromOldSecret = matrixService.getJWTSessionToken("john");
+      PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
+
+      assertFalse(matrixService.isValidJWTSessionToken(tokenFromOldSecret));
+    } finally {
+      PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
+    }
+  }
+
+  /** A missing secret answers "not valid" instead of throwing. */
+  @Test
+  void jwtSessionTokenIsNotValidWhenNoSecretIsConfigured() {
+    String token = matrixService.getJWTSessionToken("john");
+    String currentSecret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
+    try {
+      System.clearProperty(MATRIX_JWT_SECRET);
+      PropertyManager.refresh();
+
+      assertFalse(matrixService.isValidJWTSessionToken(token));
+    } finally {
+      PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
+    }
+  }
+
+  @Test
+  void malformedJwtSessionTokenIsNotValid() {
+    assertFalse(matrixService.isValidJWTSessionToken(null));
+    assertFalse(matrixService.isValidJWTSessionToken(""));
+    assertFalse(matrixService.isValidJWTSessionToken("not-a-jwt"));
+  }
 
   @Test
   void init() {
