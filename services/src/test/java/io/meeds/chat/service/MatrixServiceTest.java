@@ -99,8 +99,8 @@ class MatrixServiceTest extends MatrixBaseTest {
 
   @Test
   void jwtSessionTokenSignedWithCurrentSecretIsValid() {
-    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john")));
-    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john doe@x")));
+    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john"), "john"));
+    assertTrue(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john doe@x"), "john doe@x"));
   }
 
   @Test
@@ -112,7 +112,48 @@ class MatrixServiceTest extends MatrixBaseTest {
                               .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
                               .compact();
 
-    assertFalse(matrixService.isValidJWTSessionToken(expiredToken));
+    assertFalse(matrixService.isValidJWTSessionToken(expiredToken, "john"));
+  }
+
+  /**
+   * A cookie signed with the current secret but minted for another account must
+   * not count as the user's session cookie, otherwise the chat logs in on that
+   * account.
+   */
+  @Test
+  void jwtSessionTokenOfAnotherUserIsNotValid() {
+    String tokenOfJane = matrixService.getJWTSessionToken("jane");
+
+    assertFalse(matrixService.isValidJWTSessionToken(tokenOfJane, "john"));
+    assertTrue(matrixService.isValidJWTSessionToken(tokenOfJane, "jane"));
+  }
+
+  /** The subject must be the Matrix id, not a part of it nor a variant of it. */
+  @Test
+  void jwtSessionTokenWithANearSubjectIsNotValid() {
+    assertFalse(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("johnny"), "john"));
+    assertFalse(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("xjohn"), "john"));
+    assertFalse(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("John"), "john"));
+    assertFalse(matrixService.isValidJWTSessionToken(matrixService.getJWTSessionToken("john"), "johnny"));
+  }
+
+  @Test
+  void jwtSessionTokenWithoutSubjectIsNotValid() {
+    String secret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
+    String tokenWithoutSubject = Jwts.builder()
+                                     .expiration(new Date(System.currentTimeMillis() + 60_000))
+                                     .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                                     .compact();
+
+    assertFalse(matrixService.isValidJWTSessionToken(tokenWithoutSubject, "john"));
+  }
+
+  @Test
+  void jwtSessionTokenIsNotValidWhenTheUserHasNoMatrixId() {
+    String token = matrixService.getJWTSessionToken("john");
+
+    assertFalse(matrixService.isValidJWTSessionToken(token, null));
+    assertFalse(matrixService.isValidJWTSessionToken(token, ""));
   }
 
   @Test
@@ -123,7 +164,7 @@ class MatrixServiceTest extends MatrixBaseTest {
       String tokenFromOldSecret = matrixService.getJWTSessionToken("john");
       PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
 
-      assertFalse(matrixService.isValidJWTSessionToken(tokenFromOldSecret));
+      assertFalse(matrixService.isValidJWTSessionToken(tokenFromOldSecret, "john"));
     } finally {
       PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
     }
@@ -138,7 +179,7 @@ class MatrixServiceTest extends MatrixBaseTest {
       System.clearProperty(MATRIX_JWT_SECRET);
       PropertyManager.refresh();
 
-      assertFalse(matrixService.isValidJWTSessionToken(token));
+      assertFalse(matrixService.isValidJWTSessionToken(token, "john"));
     } finally {
       PropertyManager.setProperty(MATRIX_JWT_SECRET, currentSecret);
     }
@@ -146,9 +187,9 @@ class MatrixServiceTest extends MatrixBaseTest {
 
   @Test
   void malformedJwtSessionTokenIsNotValid() {
-    assertFalse(matrixService.isValidJWTSessionToken(null));
-    assertFalse(matrixService.isValidJWTSessionToken(""));
-    assertFalse(matrixService.isValidJWTSessionToken("not-a-jwt"));
+    assertFalse(matrixService.isValidJWTSessionToken(null, "john"));
+    assertFalse(matrixService.isValidJWTSessionToken("", "john"));
+    assertFalse(matrixService.isValidJWTSessionToken("not-a-jwt", "john"));
   }
 
   @Test

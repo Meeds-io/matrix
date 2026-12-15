@@ -36,16 +36,46 @@ export function checkAuthenticationTypes() {
   });
 }
 
-export function getCookieValue(name) {
-  const regex = new RegExp(`(^| )${name}=([^;]+)`);
-  const match = document.cookie.match(regex);
-  if (match) {
-    return match[2];
+export function getCookieValues(name) {
+  return document.cookie.split(';')
+    .map(cookie => cookie.trim())
+    .filter(cookie => cookie.startsWith(`${name}=`))
+    .map(cookie => cookie.substring(name.length + 1))
+    .filter(Boolean);
+}
+
+// The subject a session token is minted with: the Matrix local part of the
+// user, with the characters outside the JWT login pattern replaced by '-'
+function getSessionTokenSubject(matrixId) {
+  if (!matrixId?.startsWith('@')) {
+    return null;
+  }
+  return matrixId.substring(1).split(':')[0].replace(/[^a-zA-Z0-9=_\-./+]+/g, '-');
+}
+
+function getTokenSubject(token) {
+  try {
+    const payload = token.split('.')[1].replaceAll('-', '+').replaceAll('_', '/');
+    return JSON.parse(atob(payload)).sub;
+  } catch (e) {
+    return null;
   }
 }
 
+/**
+ * Returns the session token minted for the signed-in user among the cookies of
+ * that name. The browser can hold several, and one of another account must
+ * never be used to log in: Matrix would answer for that account.
+ *
+ * @returns {string|undefined} the token, or undefined when there is none
+ */
+export function getSessionToken() {
+  const subject = getSessionTokenSubject(matrixUserId);
+  return subject && getCookieValues(JWT_COOKIE_NAME).find(token => getTokenSubject(token) === subject);
+}
+
 export function authenticate() {
-  const JWT = getCookieValue(JWT_COOKIE_NAME);
+  const JWT = getSessionToken();
   if (JWT) {
     return fetch('/_matrix/client/r0/login', {
       method: 'POST',
@@ -59,9 +89,20 @@ export function authenticate() {
       } else {
         return resp.json();
       }
+    }).then(resp => {
+      if (resp.user_id !== matrixUserId) {
+        // Not the account of the page user: nothing is stored and the access
+        // token that was just issued is revoked
+        fetch('/_matrix/client/v3/logout', {
+          method: 'POST',
+          headers: {Authorization: `Bearer ${resp.access_token}`},
+        }).catch(() => null); // best effort: the token is not stored anyway
+        return {};
+      }
+      return resp;
     });
   } else {
-    throw new Error('Could not find the JWT token');
+    throw new Error('Could not find the JWT token of the signed-in user');
   }
 }
 
@@ -820,7 +861,10 @@ export function getPushers() {
 }
 
 export function installPusher() {
-  const token = getCookieValue(JWT_COOKIE_NAME);
+  const token = getSessionToken();
+  if (!token) {
+    return;
+  }
   let found = false;
   getPushers().then(resp => {
     if (resp.pushers?.length) {
