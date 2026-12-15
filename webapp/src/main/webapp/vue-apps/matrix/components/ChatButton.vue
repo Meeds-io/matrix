@@ -123,7 +123,8 @@ export default {
     activeRoomId: null,
     cacheRoomsTimeout: null,
     cacheRoomsLock: false,
-    pendingCache: false
+    pendingCache: false,
+    tokenRecoveryDone: false
   }),
   created() {
     this.tryBecomePresencePollingOwner();
@@ -137,35 +138,21 @@ export default {
     }
     const matrixInfos = localStorage.getItem('matrix_user_id');
     if (!matrixInfos || matrixInfos !== matrixUserId) {
-      this.$matrixService.checkAuthenticationTypes().then(enabled => {
-        if (enabled) {
-          this.$matrixService.authenticate().then(resp => {
-            if (resp.user_id) {
-              this.$matrixService.initUserData(resp);
-              this.$matrixService.saveFilter().then(filterResponse => {
-                this.$matrixService.startMatrixSyncLoop(filterResponse.filter_id);
-                this.bindSyncPollingListeners(filterResponse.filter_id);
-              });
-              this.$matrixService.installPusher();
-              this.$nextTick().then(() => this.loadRooms());
-
-            } else {
-              this.$root.$emit('alert-message', `${this.$t('meeds.matrix.login.failed')}`, 'error');
-              this.$root.$emit('matrix-login-failed');
-            }
-          });
+      this.loginToMatrix();
+    } else {
+      // Matrix may have revoked the stored token (device deleted, sign-out
+      // of all sessions, homeserver database reset): reusing it would leave
+      // the chat empty until a logout
+      const storedToken = localStorage.getItem('matrix_access_token');
+      this.$matrixService.checkAccessToken().then(accepted => {
+        if (accepted) {
+          this.startWithStoredSession();
         } else {
-          this.$root.$emit('alert-message', `${this.$t('meeds.matrix.jwt.disabled')}`, 'error');
+          this.recoverFromRejectedToken(storedToken);
         }
       });
-    } else {
-      this.$nextTick().then(() => this.loadRooms());
-      this.$matrixService.saveFilter().then(filterResponse => {
-        this.$matrixService.startMatrixSyncLoop(filterResponse.filter_id);
-        this.bindSyncPollingListeners(filterResponse.filter_id);
-      });
-      this.$matrixService.installPusher();
     }
+    window.addEventListener('matrix-unauthorized', this.handleMatrixUnauthorized);
 
     this.$root.$on('chat-event-total-unread-updated', this.handleTotalUnreadUpdate);
     this.$root.$on('message-sent-statistics', this.sendMessageStatistics);
@@ -222,6 +209,7 @@ export default {
     document.removeEventListener('user-status-updated', this.handleCurrentUserStatusUpdated);
     document.removeEventListener('space-unmuted', this.handleSpaceUnmute);
     document.removeEventListener('space-muted', this.handleSpaceMute);
+    window.removeEventListener('matrix-unauthorized', this.handleMatrixUnauthorized);
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     window.removeEventListener('storage', this.handleLocaleStorageUpdate);
     this.$root.$off('delete-message',  this.openDeleteMessageDialog);
@@ -288,6 +276,55 @@ export default {
     }
   },
   methods: {
+    loginToMatrix() {
+      this.$matrixService.checkAuthenticationTypes().then(enabled => {
+        if (enabled) {
+          this.$matrixService.authenticate().then(resp => {
+            if (resp.user_id) {
+              this.$matrixService.initUserData(resp);
+              this.$matrixService.saveFilter().then(filterResponse => {
+                this.$matrixService.startMatrixSyncLoop(filterResponse.filter_id);
+                this.bindSyncPollingListeners(filterResponse.filter_id);
+              });
+              this.$matrixService.installPusher();
+              this.$nextTick().then(() => this.loadRooms());
+
+            } else {
+              this.$root.$emit('alert-message', `${this.$t('meeds.matrix.login.failed')}`, 'error');
+              this.$root.$emit('matrix-login-failed');
+            }
+          });
+        } else {
+          this.$root.$emit('alert-message', `${this.$t('meeds.matrix.jwt.disabled')}`, 'error');
+        }
+      });
+    },
+    startWithStoredSession() {
+      this.$nextTick().then(() => this.loadRooms());
+      this.$matrixService.saveFilter().then(filterResponse => {
+        this.$matrixService.startMatrixSyncLoop(filterResponse.filter_id);
+        this.bindSyncPollingListeners(filterResponse.filter_id);
+      });
+      this.$matrixService.installPusher();
+    },
+    handleMatrixUnauthorized(event) {
+      this.recoverFromRejectedToken(event?.detail?.token);
+    },
+    recoverFromRejectedToken(rejectedToken) {
+      // once per page: if a fresh login is rejected too, retrying would loop
+      if (this.tokenRecoveryDone) {
+        return;
+      }
+      this.tokenRecoveryDone = true;
+      const currentToken = localStorage.getItem('matrix_access_token');
+      if (rejectedToken && currentToken && currentToken !== rejectedToken) {
+        // another tab already logged in again: dropping the data would erase its fresh token
+        this.startWithStoredSession();
+        return;
+      }
+      this.$matrixService.dropUserData();
+      this.loginToMatrix();
+    },
     showRoomMembers(space) {
       window.require(['SHARED/spaceMembersDrawer'], drawer => {
         drawer.openSpaceMembers({

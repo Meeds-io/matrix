@@ -18,6 +18,7 @@
  */
 package io.meeds.chat.service;
 
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import io.meeds.chat.entity.RoomStatus;
@@ -499,6 +500,32 @@ public class MatrixService {
                .setExpiration(expirtaionDate)
                .compact();
 
+  }
+
+  /**
+   * Checks that a session JWT is signed with the current secret and not
+   * expired. A token that fails this check is rejected by Matrix, e.g. after
+   * the secret has been changed.
+   *
+   * @param token the JWT read from the cookie
+   * @return true when Matrix would accept the token
+   */
+  public boolean isValidJWTSessionToken(String token) {
+    String secret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
+    // Without a secret nothing can be valid: keeps the method total
+    if (StringUtils.isBlank(token) || StringUtils.isBlank(secret)) {
+      return false;
+    }
+    try {
+      Jwts.parser()
+          .verifyWith(Keys.hmacShaKeyFor(secret.getBytes()))
+          .build()
+          .parseSignedClaims(token);
+      return true;
+    } catch (JwtException | IllegalArgumentException _) {
+      // wrong signature, expired or malformed: the token content must not be logged
+      return false;
+    }
   }
 
   /**

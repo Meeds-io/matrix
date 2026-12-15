@@ -59,7 +59,12 @@ public class MatrixAuthJWTFilter implements Filter {
       Cookie[] cookies = httpRequest.getCookies();
       if (cookies != null) {
         if (httpRequest.getRemoteUser() != null
-            && Arrays.stream(cookies).noneMatch(cookie -> MATRIX_JWT_COOKIE.equals(cookie.getName()))) {
+            // A cookie that is still there but no longer valid (secret changed) is
+            // replaced, otherwise Matrix refuses it for up to 7 days. The check is
+            // done first, without any lookup, as this filter runs on every request.
+            && Arrays.stream(cookies)
+                     .filter(cookie -> MATRIX_JWT_COOKIE.equals(cookie.getName()))
+                     .noneMatch(cookie -> matrixService.isValidJWTSessionToken(cookie.getValue()))) {
           String userNameOnMatrix = matrixService.getMatrixIdForUser(httpRequest.getRemoteUser());
           if (StringUtils.isNotBlank(userNameOnMatrix)) {
             String sessionToken = matrixService.getJWTSessionToken(userNameOnMatrix);
