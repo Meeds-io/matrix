@@ -716,10 +716,11 @@ export async function startMatrixSyncLoop(matrixFilterId) {
 
   while (isPolling) {
     try {
+      const usedToken = localStorage.getItem('matrix_access_token');
       const response = await sync(matrixFilterId || '0', since, MATRIX_SYNC_TIMEOUT);
       if (response.status === 401) {
-        console.warn('Unauthorized! Token may be expired.');
-        // Optionally stop polling or try to refresh token
+        console.warn('Unauthorized! The Matrix token was rejected, logging in again.');
+        window.dispatchEvent(new CustomEvent('matrix-unauthorized', {detail: {token: usedToken}}));
         break;
       }
 
@@ -2270,6 +2271,36 @@ export function enableOrDisableChat(spaceId, enable) {
       }
     }
   });
+}
+
+/**
+ * Tells whether Matrix still accepts the stored access token. Only an explicit
+ * 401 means it was revoked (device deleted, sign-out of all sessions,
+ * homeserver database reset): a network error, a timeout or a server error
+ * says nothing about the token, so it is kept.
+ *
+ * @returns {Promise<boolean>} false only when Matrix rejected the token
+ */
+export async function checkAccessToken() {
+  const token = localStorage.getItem('matrix_access_token');
+  if (!token) {
+    return false;
+  }
+  // Bounded like the sync: the stored session starts only once this answers
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const resp = await fetch('/_matrix/client/v3/account/whoami', {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {Authorization: `Bearer ${token}`},
+    });
+    return resp?.status !== 401;
+  } catch (e) {
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function dropUserData() {
