@@ -493,9 +493,8 @@ public class MatrixService {
    */
   public String getJWTSessionToken(String userNameOnMatrix) {
     Date expirtaionDate = Date.from(Instant.now().plusSeconds(7 * 24 * 60 * 60L)); // adds one week to the current instant
-    userNameOnMatrix = userNameOnMatrix.replaceAll("[^a-zA-Z0-9=_\\-\\.\\/+]+", "-");
     return Jwts.builder()
-               .setSubject(userNameOnMatrix)
+               .setSubject(toJWTSubject(userNameOnMatrix))
                .signWith(Keys.hmacShaKeyFor(PropertyManager.getProperty(MATRIX_JWT_SECRET).getBytes()))
                .setExpiration(expirtaionDate)
                .compact();
@@ -503,29 +502,38 @@ public class MatrixService {
   }
 
   /**
-   * Checks that a session JWT is signed with the current secret and not
-   * expired. A token that fails this check is rejected by Matrix, e.g. after
-   * the secret has been changed.
+   * Checks that a session JWT is signed with the current secret, is not
+   * expired and was minted for the given Matrix user. A token that fails this
+   * check must not be used to log the user in on Matrix: it is rejected after
+   * the secret has been changed, and it opens another account's session when
+   * it was minted for someone else.
    *
    * @param token the JWT read from the cookie
-   * @return true when Matrix would accept the token
+   * @param userNameOnMatrix the Matrix id of the signed-in user
+   * @return true when the token is a valid session token of that user
    */
-  public boolean isValidJWTSessionToken(String token) {
+  public boolean isValidJWTSessionToken(String token, String userNameOnMatrix) {
     String secret = PropertyManager.getProperty(MATRIX_JWT_SECRET);
     // Without a secret nothing can be valid: keeps the method total
-    if (StringUtils.isBlank(token) || StringUtils.isBlank(secret)) {
+    if (StringUtils.isBlank(token) || StringUtils.isBlank(secret) || StringUtils.isBlank(userNameOnMatrix)) {
       return false;
     }
     try {
-      Jwts.parser()
-          .verifyWith(Keys.hmacShaKeyFor(secret.getBytes()))
-          .build()
-          .parseSignedClaims(token);
-      return true;
+      String subject = Jwts.parser()
+                           .verifyWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                           .build()
+                           .parseSignedClaims(token)
+                           .getPayload()
+                           .getSubject();
+      return StringUtils.equals(subject, toJWTSubject(userNameOnMatrix));
     } catch (JwtException | IllegalArgumentException _) {
       // wrong signature, expired or malformed: the token content must not be logged
       return false;
     }
+  }
+
+  private String toJWTSubject(String userNameOnMatrix) {
+    return userNameOnMatrix.replaceAll("[^a-zA-Z0-9=_\\-\\.\\/+]+", "-");
   }
 
   /**

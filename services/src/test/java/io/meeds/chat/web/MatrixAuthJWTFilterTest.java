@@ -99,7 +99,7 @@ class MatrixAuthJWTFilterTest {
   void keepsCookieThatIsStillValid() throws Exception {
     when(request.getRemoteUser()).thenReturn(USER);
     when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "valid-token") });
-    when(matrixService.isValidJWTSessionToken("valid-token")).thenReturn(true);
+    when(matrixService.isValidJWTSessionToken("valid-token", MATRIX_ID)).thenReturn(true);
 
     filter.doFilter(request, response, chain);
 
@@ -107,16 +107,46 @@ class MatrixAuthJWTFilterTest {
     verify(chain).doFilter(request, response);
   }
 
+  /** The user's own cookie next to a foreign one is enough: nothing is issued. */
+  @Test
+  void keepsOwnCookieNextToAForeignOne() throws Exception {
+    when(matrixService.isValidJWTSessionToken("own-token", MATRIX_ID)).thenReturn(true);
+    when(request.getRemoteUser()).thenReturn(USER);
+
+    when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "token-of-another-user"),
+        new Cookie(MATRIX_JWT_COOKIE, "own-token") });
+    filter.doFilter(request, response, chain);
+
+    when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "own-token"),
+        new Cookie(MATRIX_JWT_COOKIE, "token-of-another-user") });
+    filter.doFilter(request, response, chain);
+
+    verify(response, never()).addCookie(any());
+  }
+
+  /** A user with no chat account gets no cookie, and no cookie is checked. */
+  @Test
+  void issuesNoCookieWhenTheUserHasNoMatrixId() throws Exception {
+    when(request.getRemoteUser()).thenReturn("no-chat-user");
+    when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "token-of-another-user") });
+    when(matrixService.getMatrixIdForUser("no-chat-user")).thenReturn(null);
+
+    filter.doFilter(request, response, chain);
+
+    verify(response, never()).addCookie(any());
+    verify(matrixService, never()).isValidJWTSessionToken(any(), any());
+    verify(chain).doFilter(request, response);
+  }
+
   /**
-   * After the JWT secret was changed the cookies signed with the old secret
-   * stayed in the browser for 7 days: Matrix rejected them and the chat showed
-   * no room until the user logged out.
+   * A cookie that is no longer valid for the user is replaced: signed with the
+   * old secret after the secret was changed, or minted for another account.
    */
   @Test
   void replacesCookieThatIsNoLongerValid() throws Exception {
     when(request.getRemoteUser()).thenReturn(USER);
     when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "signed-with-old-secret") });
-    when(matrixService.isValidJWTSessionToken("signed-with-old-secret")).thenReturn(false);
+    when(matrixService.isValidJWTSessionToken("signed-with-old-secret", MATRIX_ID)).thenReturn(false);
 
     filter.doFilter(request, response, chain);
 
@@ -126,6 +156,21 @@ class MatrixAuthJWTFilterTest {
     assertEquals(MATRIX_JWT_COOKIE, cookie.getValue().getName());
     assertEquals("fresh-token", cookie.getValue().getValue());
     assertEquals(604800, cookie.getValue().getMaxAge());
+    verify(chain).doFilter(request, response);
+  }
+
+  /** An empty remote user is not signed in: its cookie is expired, nothing is looked up. */
+  @Test
+  void expiresCookieWhenTheRemoteUserIsEmpty() throws Exception {
+    when(request.getRemoteUser()).thenReturn("");
+    when(request.getCookies()).thenReturn(new Cookie[] { new Cookie(MATRIX_JWT_COOKIE, "any") });
+
+    filter.doFilter(request, response, chain);
+
+    ArgumentCaptor<Cookie> cookie = ArgumentCaptor.forClass(Cookie.class);
+    verify(response).addCookie(cookie.capture());
+    assertEquals(0, cookie.getValue().getMaxAge());
+    verify(matrixService, never()).getMatrixIdForUser(any());
     verify(chain).doFilter(request, response);
   }
 
