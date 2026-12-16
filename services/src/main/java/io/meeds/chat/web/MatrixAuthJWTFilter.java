@@ -58,15 +58,15 @@ public class MatrixAuthJWTFilter implements Filter {
     if (matrixService.isServiceEnabled()) {
       Cookie[] cookies = httpRequest.getCookies();
       if (cookies != null) {
-        if (httpRequest.getRemoteUser() != null
-            // A cookie that is still there but no longer valid (secret changed) is
-            // replaced, otherwise Matrix refuses it for up to 7 days. The check is
-            // done first, without any lookup, as this filter runs on every request.
-            && Arrays.stream(cookies)
-                     .filter(cookie -> MATRIX_JWT_COOKIE.equals(cookie.getName()))
-                     .noneMatch(cookie -> matrixService.isValidJWTSessionToken(cookie.getValue()))) {
-          String userNameOnMatrix = matrixService.getMatrixIdForUser(httpRequest.getRemoteUser());
-          if (StringUtils.isNotBlank(userNameOnMatrix)) {
+        String remoteUser = httpRequest.getRemoteUser();
+        if (StringUtils.isNotBlank(remoteUser)) {
+          // A cookie that is no longer valid (secret changed) or that was minted
+          // for another account is replaced: the chat logs in with it.
+          String userNameOnMatrix = matrixService.getMatrixIdForUser(remoteUser);
+          if (StringUtils.isNotBlank(userNameOnMatrix)
+              && Arrays.stream(cookies)
+                       .filter(cookie -> MATRIX_JWT_COOKIE.equals(cookie.getName()))
+                       .noneMatch(cookie -> matrixService.isValidJWTSessionToken(cookie.getValue(), userNameOnMatrix))) {
             String sessionToken = matrixService.getJWTSessionToken(userNameOnMatrix);
             Cookie cookie = new Cookie(MATRIX_JWT_COOKIE, sessionToken);
             cookie.setPath("/");
@@ -75,7 +75,7 @@ public class MatrixAuthJWTFilter implements Filter {
             cookie.setSecure(request.isSecure());
             httpResponse.addCookie(cookie);
           }
-        } else if (StringUtils.isBlank(httpRequest.getRemoteUser())) {
+        } else {
           Cookie oldCookie = Arrays.stream(cookies)
                                    .filter(cookie -> MATRIX_JWT_COOKIE.equals(cookie.getName()))
                                    .findFirst()
