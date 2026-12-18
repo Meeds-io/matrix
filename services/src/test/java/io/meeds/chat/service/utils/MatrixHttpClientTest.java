@@ -943,6 +943,50 @@ class MatrixHttpClientTest {
   }
 
   /**
+   * An answer that lacks a field every event has, or has it null or unusable
+   * (a proxy answering 200 with another JSON, a malformed event), is an
+   * unreadable event: null, as for a missing one, and no exception into the
+   * push path.
+   */
+  @Test
+  void getEventByIdAnswersNullWhenAFieldOfTheEventIsMissing() throws Exception {
+    for (String body : List.of("",
+                               "{}",
+                               "{\"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"sender\": \"@a:b\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\"}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": \"soon\"}",
+                               "{\"room_id\": null, \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": null, \"sender\": \"@a:b\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": null, \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"\", \"origin_server_ts\": 1}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": null}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": \"-1\"}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": 99999999999999999999}")) {
+      when(responseOK.body()).thenReturn(body);
+      assertNull(matrixHttpClient.getEventById("$evt", "!room:matrix.exo.com", accessToken), body);
+    }
+  }
+
+  /**
+   * The longest timestamp that always fits in a {@code long}, 18 digits, is
+   * still read.
+   */
+  @Test
+  void getEventByIdReadsATimestampOfEighteenDigits() throws Exception {
+    when(responseOK.body()).thenReturn("""
+        {
+          "content": {"body": "late", "msgtype": "m.text"},
+          "event_id": "$late", "origin_server_ts": 999999999999999999, "room_id": "!room:matrix.exo.com",
+          "sender": "@john:matrix.exo.com", "type": "m.room.message"
+        }
+        """);
+    MatrixMessage message = matrixHttpClient.getEventById("$late", "!room:matrix.exo.com", accessToken);
+    assertEquals(999999999999999999L, message.getTimeStamp());
+  }
+
+  /**
    * A {@code formatted_body} counts only when the content declares the
    * {@code org.matrix.custom.html} format: without it, or with another format,
    * there is no formatted content and the message content is the body.

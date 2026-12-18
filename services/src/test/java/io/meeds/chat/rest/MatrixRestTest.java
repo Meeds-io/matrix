@@ -48,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
@@ -93,6 +94,8 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.social.rest.api.EntityBuilder;
 import org.exoplatform.social.rest.api.RestUtils;
 
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.ChatSearchResult;
 import io.meeds.chat.model.Room;
@@ -975,6 +978,77 @@ class MatrixRestTest {
           "rejected": []
         }
         """));
+  }
+
+  /**
+   * A pushkey signed with another secret (the secret was changed after the
+   * pusher was registered) is rejected, as an expired one is, so that Synapse
+   * removes the pusher: answering an HTTP error makes it retry the same push
+   * for ever.
+   */
+  @Test
+  void notifyRejectsAPushKeyThatDoesNotVerifyWithTheCurrentSecret() throws Exception {
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, "AnotherSecretThanTheOneThatSignedThePushKey");
+    String pushKey =
+                   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyIiwibmFtZSI6IkpvaG4gRG9lIiwiYWRtaW4iOnRydWUsImlhdCI6MTUxNjIzOTAyMn0._yNyipMgOp5G2giBZPrne1jcCHeyEiKda_kQOW_bvZM";
+    String jsonNotification = """
+        {"notification": {"devices": [{"app_id": "org.matrix.matrixConsole.ios", "pushkey": "%s"}],
+          "event_id": "$3957tyerfgewrf384", "room_id": "!slw48wfj34rtnrf:example.com", "type": "m.room.message"}}
+        """.formatted(pushKey);
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(jsonNotification)
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[\"" + pushKey + "\"]}", true));
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * An expired pushkey is rejected, with the same answer.
+   */
+  @Test
+  void notifyRejectsAnExpiredPushKey() throws Exception {
+    String secret = "ThisIsASampleJWTTokenFoeTestingPurposes";
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, secret);
+    String pushKey = Jwts.builder()
+                         .setSubject("user")
+                         .setExpiration(new Date(System.currentTimeMillis() - 60_000L))
+                         .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                         .compact();
+    String jsonNotification = """
+        {"notification": {"devices": [{"app_id": "org.matrix.matrixConsole.ios", "pushkey": "%s"}],
+          "event_id": "$3957tyerfgewrf384", "room_id": "!slw48wfj34rtnrf:example.com", "type": "m.room.message"}}
+        """.formatted(pushKey);
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(jsonNotification)
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[\"" + pushKey + "\"]}", true));
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * A pushkey that is not a JWT at all is rejected the same way.
+   */
+  @Test
+  void notifyRejectsAPushKeyThatIsNotAJwt() throws Exception {
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, "ThisIsASampleJWTTokenFoeTestingPurposes");
+    String jsonNotification = """
+        {"notification": {"devices": [{"app_id": "org.matrix.matrixConsole.ios", "pushkey": "not-a-jwt"}],
+          "event_id": "$3957tyerfgewrf384", "room_id": "!slw48wfj34rtnrf:example.com", "type": "m.room.message"}}
+        """;
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(jsonNotification)
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[\"not-a-jwt\"]}", true));
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
   }
 
   @Test
