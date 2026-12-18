@@ -22,7 +22,10 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
+import io.jsonwebtoken.security.SignatureException;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.ChatSearchResult;
 import io.meeds.chat.service.model.ChatSettingsEntity;
@@ -234,13 +237,14 @@ public class MatrixRest implements ResourceContainer {
           String userName;
           try {
             userName = checkAndParseUserFromToken(pushKey);
-          } catch (ExpiredJwtException expiredException) {
-            // if the push key is expired, then it should be unregistered from Matrix server
-            return """
-                {
-                  "rejected": ["%s"]
-                }
-                """.formatted(pushKey);
+          } catch (ExpiredJwtException | MalformedJwtException | UnsupportedJwtException | SignatureException invalidPushKey) {
+            // a push key that is expired, signed with another secret or not a JWT
+            // can never be used again: Matrix must unregister it, an HTTP error
+            // would make it retry the same push for ever. A secret that is unset
+            // or too weak is a server problem, not the push key's: it stays an
+            // error, or every pusher would be unregistered
+            LOG.debug("Push key rejected: {}", invalidPushKey.getClass().getSimpleName());
+            return REJECTED_ANSWER_FORMAT.formatted(JSONObject.quote(pushKey));
           }
           if (StringUtils.isNotBlank(userName)) {
             String roomId = "";
