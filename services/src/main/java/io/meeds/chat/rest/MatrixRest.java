@@ -19,13 +19,10 @@
 package io.meeds.chat.rest;
 
 import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.Jws;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.SignatureException;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.ChatSearchResult;
 import io.meeds.chat.service.model.ChatSettingsEntity;
@@ -76,6 +73,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
+import javax.crypto.SecretKey;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
 
@@ -224,40 +222,22 @@ public class MatrixRest implements ResourceContainer {
     JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
     try {
       JsonValue jsonValue = jsonGenerator.createJsonObjectFromString(notification);
-      JsonValue notifJsonValue = jsonValue.getElement("notification");
-      String pushKey;
-      if (notifJsonValue.getElement("devices").getElements().hasNext()) {
-        JsonValue device = notifJsonValue.getElement("devices").getElements().next();
-        pushKey = device.getElement("pushkey").getStringValue();
+      JsonValue notifJsonValue = jsonValue == null ? null : jsonValue.getElement("notification");
+      JsonValue devices = notifJsonValue == null ? null : notifJsonValue.getElement("devices");
+      // a push without a device or a pushkey has nothing to deliver and nothing
+      // to retry: it is answered like any push that is ignored
+      if (devices != null && devices.getElements().hasNext()) {
+        JsonValue device = devices.getElements().next();
+        JsonValue pushKeyElement = device.getElement("pushkey");
+        String pushKey = pushKeyElement == null ? null : pushKeyElement.getStringValue();
         JsonValue appId = device.getElement("app_id");
         if (appId != null && AGENT_PUSHER_APP_ID.equals(appId.getStringValue())) {
           return onAgentPush(notifJsonValue, pushKey);
         }
         if (StringUtils.isNotBlank(pushKey)) {
-          String userName;
-          try {
-            userName = checkAndParseUserFromToken(pushKey);
-          } catch (ExpiredJwtException | MalformedJwtException | UnsupportedJwtException | SignatureException invalidPushKey) {
-            // a push key that is expired, signed with another secret or not a JWT
-            // can never be used again: Matrix must unregister it, an HTTP error
-            // would make it retry the same push for ever. A secret that is unset
-            // or too weak is a server problem, not the push key's: it stays an
-            // error, or every pusher would be unregistered
-            LOG.debug("Push key rejected: {}", invalidPushKey.getClass().getSimpleName());
-            return REJECTED_ANSWER_FORMAT.formatted(JSONObject.quote(pushKey));
-          }
-          if (StringUtils.isNotBlank(userName)) {
-            String roomId = "";
-            if (notifJsonValue.getElement("room_id") != null) {
-              roomId = notifJsonValue.getElement("room_id").getStringValue();
-            }
-            String eventId = "";
-            if (notifJsonValue.getElement("event_id") != null) {
-              eventId = notifJsonValue.getElement("event_id").getStringValue();
-            }
-            if (StringUtils.isNotBlank(eventId) && StringUtils.isNotBlank(roomId)) {
-              chatNotificationService.onMatrixPushReceived(eventId, roomId, userName, pushKey);
-            }
+          String rejectedAnswer = onUserPush(notifJsonValue, pushKey);
+          if (rejectedAnswer != null) {
+            return rejectedAnswer;
           }
         }
       }
@@ -790,10 +770,56 @@ public class MatrixRest implements ResourceContainer {
     return NOTHING_REJECTED_ANSWER;
   }
 
-  private String checkAndParseUserFromToken(String token) {
-    byte[] secret = PropertyManager.getProperty(MATRIX_JWT_SECRET).getBytes();
-    Jws<Claims> jws = Jwts.parser().setSigningKey(Keys.hmacShaKeyFor(secret)).build().parseClaimsJws(token);
-    String usernameOnMatrix = String.valueOf(jws.getBody().getSubject());
+  /**
+   * Handles the push of a user's browser: the push key is the session JWT of
+   * that browser.
+   *
+   * @param notification the notification received from Matrix
+   * @param pushKey the push key of the device
+   * @return the push gateway answer rejecting the push key when it can never be
+   *         used again, null otherwise
+   */
+  private String onUserPush(JsonValue notification, String pushKey) {
+    // a secret that is unset or too short is a server problem, not the push
+    // key's: it is built outside the parse below and stays an error, or every
+    // pusher would be unregistered
+    SecretKey signingKey = Keys.hmacShaKeyFor(PropertyManager.getProperty(MATRIX_JWT_SECRET).getBytes());
+    String usernameOnMatrix;
+    try {
+      Jws<Claims> jws = Jwts.parser().setSigningKey(signingKey).build().parseClaimsJws(pushKey);
+      usernameOnMatrix = String.valueOf(jws.getBody().getSubject());
+    } catch (JwtException invalidPushKey) {
+      // expired, signed with another secret (a longer one included, which the
+      // current key cannot verify), or not a JWT: it can never be used again,
+      // Matrix must unregister it, an HTTP error holds the pusher's later pushes
+      LOG.debug("Push key rejected: {}", invalidPushKey.getClass().getSimpleName());
+      return REJECTED_ANSWER_FORMAT.formatted(JSONObject.quote(pushKey));
+    }
+    String userName = findPushUser(usernameOnMatrix);
+    if (StringUtils.isNotBlank(userName)) {
+      String roomId = "";
+      if (notification.getElement("room_id") != null) {
+        roomId = notification.getElement("room_id").getStringValue();
+      }
+      String eventId = "";
+      if (notification.getElement("event_id") != null) {
+        eventId = notification.getElement("event_id").getStringValue();
+      }
+      if (StringUtils.isNotBlank(eventId) && StringUtils.isNotBlank(roomId)) {
+        try {
+          chatNotificationService.onMatrixPushReceived(eventId, roomId, userName, pushKey);
+        } catch (RuntimeException e) {
+          // Synapse holds every later push of the pusher behind an event it is
+          // answered an error for, for up to 24 h: the event that cannot be handled
+          // is dropped (a chat popup a retry would deliver late), and logged
+          LOG.error("Could not handle the push of the event {} of the room {}", eventId, roomId, e);
+        }
+      }
+    }
+    return null;
+  }
+
+  private String findPushUser(String usernameOnMatrix) {
     if (StringUtils.isNotBlank(usernameOnMatrix)) {
       String fullUserName = matrixService.getUserFullMatrixID(usernameOnMatrix);
       String userName = matrixService.findUserByMatrixId(fullUserName);

@@ -1032,6 +1032,113 @@ class MatrixRestTest {
   }
 
   /**
+   * A pushkey signed under a longer secret (jjwt picks HS512 from 64 bytes)
+   * that the current, shorter but valid secret cannot verify is rejected too,
+   * not answered with the HTTP error of a secret that is too weak.
+   */
+  @Test
+  void notifyRejectsAPushKeySignedUnderALongerPreviousSecret() throws Exception {
+    String previousSecret = "P".repeat(64);
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, "ThisIsASampleJWTTokenFoeTestingPurposes");
+    String pushKey = Jwts.builder()
+                         .setSubject("user")
+                         .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                         .signWith(Keys.hmacShaKeyFor(previousSecret.getBytes()))
+                         .compact();
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(pushOf(pushKey))
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[\"" + pushKey + "\"]}", true));
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * A secret that is blank is a server problem, not the push key's: it is
+   * answered with the HTTP error, never with a rejection that would
+   * unregister every pusher.
+   */
+  @Test
+  void notifyStaysAnErrorWhenTheSecretIsBlank() throws Exception {
+    String secret = "ThisIsASampleJWTTokenFoeTestingPurposes";
+    String pushKey = Jwts.builder()
+                         .setSubject("user")
+                         .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                         .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                         .compact();
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, " ");
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(pushOf(pushKey))
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isInternalServerError());
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * A push that carries no device, or a device without a pushkey, has nothing
+   * to deliver and nothing to retry: it is answered 2xx, as any push the
+   * gateway ignores.
+   */
+  @Test
+  void notifyAnswersOkToAPushWithoutDeviceOrPushKey() throws Exception {
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, "ThisIsASampleJWTTokenFoeTestingPurposes");
+    for (String body : List.of("{\"notification\": {\"event_id\": \"$e\", \"room_id\": \"!r:b\"}}",
+                               "{\"notification\": {\"devices\": [], \"event_id\": \"$e\", \"room_id\": \"!r:b\"}}",
+                               "{\"notification\": {\"devices\": [{\"app_id\": \"org.matrix.matrixConsole.ios\"}], \"event_id\": \"$e\"}}",
+                               "{}",
+                               " ")) {
+      ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                          .content(body)
+                                                                          .contentType(MediaType.APPLICATION_JSON));
+      response.andExpect(status().isOk());
+      response.andExpect(content().json("{\"rejected\":[]}", true));
+    }
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * A push whose event cannot be handled is answered 2xx: Synapse holds every
+   * later push of the pusher behind an event it is answered an error for.
+   */
+  @Test
+  void notifyAnswersOkWhenTheEventOfAPushCannotBeHandled() throws Exception {
+    String secret = "ThisIsASampleJWTTokenFoeTestingPurposes";
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, secret);
+    when(matrixService.getUserFullMatrixID(SIMPLE_USER)).thenReturn("@user:matrix.meeds.tn");
+    when(matrixService.findUserByMatrixId("@user:matrix.meeds.tn")).thenReturn(SIMPLE_USER);
+    when(identityManager.identityExisted(OrganizationIdentityProvider.NAME, "user")).thenReturn(true);
+    String pushKey = Jwts.builder()
+                         .setSubject("user")
+                         .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                         .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                         .compact();
+    doThrow(new IllegalStateException("the event cannot be read")).when(chatNotificationService)
+                                                                  .onMatrixPushReceived("$3957tyerfgewrf384",
+                                                                                        "!slw48wfj34rtnrf:example.com",
+                                                                                        "user",
+                                                                                        pushKey);
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(pushOf(pushKey))
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[]}", true));
+    verify(chatNotificationService).onMatrixPushReceived("$3957tyerfgewrf384", "!slw48wfj34rtnrf:example.com", "user", pushKey);
+  }
+
+  private static String pushOf(String pushKey) {
+    return """
+        {"notification": {"devices": [{"app_id": "org.matrix.matrixConsole.ios", "pushkey": "%s"}],
+          "event_id": "$3957tyerfgewrf384", "room_id": "!slw48wfj34rtnrf:example.com", "type": "m.room.message"}}
+        """.formatted(pushKey);
+  }
+
+  /**
    * A pushkey that is not a JWT at all is rejected the same way.
    */
   @Test
