@@ -208,14 +208,14 @@ public class MatrixRest implements ResourceContainer {
    * 
    * @param notification the content of the notification received from Matrix
    *          server
-   * @return String representing the list of rejected pushKeys on Matrix
+   * @return the JSON answer listing the rejected pushKeys on Matrix
    */
-  @PostMapping(value = "notify", produces = MediaType.APPLICATION_JSON_VALUE)
+  @PostMapping("notify")
   @Operation(summary = "Receives push notification from Matrix", method = "POST", description = "Receives push notification from Matrix")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public String notify(@RequestBody(description = "Notification received from Matrix", required = true)
+  public ResponseEntity<String> notify(@RequestBody(description = "Notification received from Matrix", required = true)
   @org.springframework.web.bind.annotation.RequestBody
   String notification) {
 
@@ -232,20 +232,20 @@ public class MatrixRest implements ResourceContainer {
         String pushKey = pushKeyElement == null ? null : pushKeyElement.getStringValue();
         JsonValue appId = device.getElement("app_id");
         if (appId != null && AGENT_PUSHER_APP_ID.equals(appId.getStringValue())) {
-          return onAgentPush(notifJsonValue, pushKey);
+          return jsonAnswer(onAgentPush(notifJsonValue, pushKey));
         }
         if (StringUtils.isNotBlank(pushKey)) {
           String rejectedAnswer = onUserPush(notifJsonValue, pushKey);
           if (rejectedAnswer != null) {
-            return rejectedAnswer;
+            return jsonAnswer(rejectedAnswer);
           }
         }
       }
-      return """
+      return jsonAnswer("""
           {
             "rejected": []
           }
-          """;
+          """);
     } catch (Exception e) {
       LOG.error("Problem parsing notification received from Matrix", e);
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -738,6 +738,16 @@ public class MatrixRest implements ResourceContainer {
           "chatAuthorizedForSpace": %s
         }
         """.formatted(chatAuthorizedForSpace);
+  }
+
+  /**
+   * Builds a 200 answer with a JSON body.
+   *
+   * @param json the JSON body of the answer
+   * @return the answer, of content type {@code application/json}
+   */
+  private static ResponseEntity<String> jsonAnswer(String json) {
+    return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(json);
   }
 
   /**
