@@ -73,6 +73,9 @@ public class MatrixHttpClient {
   /** About 11 days in milliseconds: wider than any sync response cache duration. */
   private static final int    UNREAD_SYNC_TIMEOUT_RANGE = 1_000_000_000;
 
+  /** Longest digit string that always fits in a {@code long}. */
+  private static final int    MAX_TIMESTAMP_DIGITS      = 18;
+
   /** Format a message content declares when it carries an HTML {@code formatted_body}. */
   private static final String HTML_MESSAGE_FORMAT   = "org.matrix.custom.html";
 
@@ -2168,22 +2171,55 @@ public class MatrixHttpClient {
   }
 
   /**
+   * @param value a JSON value, possibly missing or {@code null}
+   * @return its text, null when it is missing, {@code null} or blank
+   */
+  private static String stringOf(JsonValue value) {
+    if (value == null || value.isNull()) {
+      return null;
+    }
+    String text = value.getStringValue();
+    return StringUtils.isBlank(text) ? null : text;
+  }
+
+  /**
+   * @param text a text, possibly null
+   * @return true when it is a number of milliseconds that fits in a {@code long}
+   */
+  private static boolean isTimestamp(String text) {
+    return text != null && StringUtils.isNumeric(text) && text.length() <= MAX_TIMESTAMP_DIGITS;
+  }
+
+  /**
    * Parses the answer of an event read.
    *
    * @param response the response
    * @param eventId the event ID read
-   * @return the message, null on a 404
+   * @return the message, null on a 404 or when the event lacks its room, type, sender or timestamp
    * @throws JsonException when the response cannot be parsed
    */
   private MatrixMessage parseEventResponse(HttpResponse<String> response, String eventId) throws JsonException {
     if (response.statusCode() >= 200 && response.statusCode() < 300) {
       JsonValue jsonMessage = new JsonGeneratorImpl().createJsonObjectFromString(response.body());
+      if (jsonMessage == null) {
+        // an empty answer body
+        LOG.warn("The event {} has an empty answer, it is not readable as a message", eventId);
+        return null;
+      }
+      String roomId = stringOf(jsonMessage.getElement("room_id"));
+      String type = stringOf(jsonMessage.getElement("type"));
+      String sender = stringOf(jsonMessage.getElement("sender"));
+      String timestamp = stringOf(jsonMessage.getElement("origin_server_ts"));
+      if (roomId == null || type == null || sender == null || !isTimestamp(timestamp)) {
+        LOG.warn("The event {} has no room, type, sender or timestamp, it is not readable as a message", eventId);
+        return null;
+      }
       MatrixMessage message = new MatrixMessage();
       message.setEventId(eventId);
-      message.setRoomId(jsonMessage.getElement("room_id").getStringValue());
-      message.setType(jsonMessage.getElement("type").getStringValue());
-      message.setSender(jsonMessage.getElement("sender").getStringValue());
-      message.setTimeStamp(Long.parseLong(jsonMessage.getElement("origin_server_ts").getStringValue()));
+      message.setRoomId(roomId);
+      message.setType(type);
+      message.setSender(sender);
+      message.setTimeStamp(Long.parseLong(timestamp));
       if (jsonMessage.getElement("content") != null) {
         JsonValue content = jsonMessage.getElement("content");
         if(content.getElement("body") != null) {
