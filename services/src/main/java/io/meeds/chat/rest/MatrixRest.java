@@ -210,7 +210,7 @@ public class MatrixRest implements ResourceContainer {
    *          server
    * @return String representing the list of rejected pushKeys on Matrix
    */
-  @PostMapping("notify")
+  @PostMapping(value = "notify", produces = MediaType.APPLICATION_JSON_VALUE)
   @Operation(summary = "Receives push notification from Matrix", method = "POST", description = "Receives push notification from Matrix")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
@@ -811,7 +811,8 @@ public class MatrixRest implements ResourceContainer {
         } catch (RuntimeException e) {
           // Synapse holds every later push of the pusher behind an event it is
           // answered an error for, for up to 24 h: the event that cannot be handled
-          // is dropped (a chat popup a retry would deliver late), and logged
+          // is dropped and logged. Its mention notification (on site and by mail)
+          // and its popup are lost with it, where a retry would have delivered them
           LOG.error("Could not handle the push of the event {} of the room {}", eventId, roomId, e);
         }
       }

@@ -983,8 +983,8 @@ class MatrixRestTest {
   /**
    * A pushkey signed with another secret (the secret was changed after the
    * pusher was registered) is rejected, as an expired one is, so that Synapse
-   * removes the pusher: answering an HTTP error makes it retry the same push
-   * for ever.
+   * removes the pusher: answering an HTTP error makes it retry the same push,
+   * and hold the pusher's later pushes, for up to 24 h.
    */
   @Test
   void notifyRejectsAPushKeyThatDoesNotVerifyWithTheCurrentSecret() throws Exception {
@@ -1076,6 +1076,54 @@ class MatrixRestTest {
 
     response.andExpect(status().isInternalServerError());
     verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * A valid push key of an account that does not exist (anymore) is answered
+   * 2xx with nothing rejected, and the push is not handled.
+   */
+  @Test
+  void notifyAnswersOkToAValidPushKeyOfAnUnknownAccount() throws Exception {
+    String secret = "ThisIsASampleJWTTokenFoeTestingPurposes";
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, secret);
+    when(matrixService.getUserFullMatrixID(SIMPLE_USER)).thenReturn("@user:matrix.meeds.tn");
+    when(matrixService.findUserByMatrixId("@user:matrix.meeds.tn")).thenReturn(SIMPLE_USER);
+    when(identityManager.identityExisted(OrganizationIdentityProvider.NAME, "user")).thenReturn(false);
+    String pushKey = Jwts.builder()
+                         .setSubject("user")
+                         .setExpiration(new Date(System.currentTimeMillis() + 60_000L))
+                         .signWith(Keys.hmacShaKeyFor(secret.getBytes()))
+                         .compact();
+
+    ResultActions response = mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                                                        .content(pushOf(pushKey))
+                                                                        .contentType(MediaType.APPLICATION_JSON));
+
+    response.andExpect(status().isOk());
+    response.andExpect(content().json("{\"rejected\":[]}", true));
+    verify(chatNotificationService, never()).onMatrixPushReceived(any(), any(), any(), any());
+  }
+
+  /**
+   * The answer is JSON whatever the caller accepts: a pushkey the caller sent is
+   * echoed in it, and a text or HTML answer would reflect it.
+   */
+  @Test
+  void notifyAnswersJsonOnly() throws Exception {
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, "ThisIsASampleJWTTokenFoeTestingPurposes");
+
+    mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                               .accept(MediaType.TEXT_HTML)
+                                               .content(pushOf("<b>not-a-jwt</b>"))
+                                               .contentType(MediaType.APPLICATION_JSON))
+           .andExpect(status().isNotAcceptable());
+
+    mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
+                                               .accept(MediaType.ALL)
+                                               .content(pushOf("not-a-jwt"))
+                                               .contentType(MediaType.APPLICATION_JSON))
+           .andExpect(status().isOk())
+           .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON));
   }
 
   /**

@@ -963,7 +963,8 @@ class MatrixHttpClientTest {
                                "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"\", \"origin_server_ts\": 1}",
                                "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": null}",
                                "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": \"-1\"}",
-                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": 99999999999999999999}")) {
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": 99999999999999999999}",
+                               "{\"room_id\": \"!r:b\", \"type\": \"m.room.message\", \"sender\": \"@a:b\", \"origin_server_ts\": \"99999999999999999999\"}")) {
       when(responseOK.body()).thenReturn(body);
       assertNull(matrixHttpClient.getEventById("$evt", "!room:matrix.exo.com", accessToken), body);
     }
