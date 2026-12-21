@@ -205,6 +205,15 @@ public class MatrixRest implements ResourceContainer {
   /**
    * This API is used by Matrix server to notify the Meeds server that a user has
    * a new notification This API is used as a Push Gateway for Matrix server
+   * <p>
+   * This mapping, like the class's, declares no {@code produces} nor
+   * {@code consumes} condition: Spring checks them before the method runs, and
+   * answers 406 to an {@code Accept} header that excludes the produced type, or
+   * 415 to a {@code Content-Type} outside the consumed ones or missing. Synapse
+   * re-sends a push it gets no 2xx answer for, and holds every later push of
+   * that pusher behind it. Each 200 answer sets its content type itself
+   * ({@code jsonAnswer}), which Spring writes whatever the {@code Accept}
+   * header.
    * 
    * @param notification the content of the notification received from Matrix
    *          server
