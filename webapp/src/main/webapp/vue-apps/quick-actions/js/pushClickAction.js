@@ -25,8 +25,9 @@ import {ensureChatApp, isChatReady, TOPBAR_APP_ID} from './chatApp.js';
  * module `ensureChatApp()` loads, so nothing of it is bundled here.
  *
  * @param {string} roomId Matrix room id
- * @returns {Promise} rejected when no chat instance is listening or the room
- *          cannot be read by the current user
+ * @returns {Promise} rejected when no chat instance is listening, the request
+ *          failed, or the platform answers 404 for the room (it doesn't exist or
+ *          the user cannot access it)
  */
 function openRoom(roomId) {
   return ensureChatApp()
@@ -36,9 +37,14 @@ function openRoom(roomId) {
       }
       return Vue.prototype.$matrixService.getRoomById(roomId);
     })
-    .then(room => document.dispatchEvent(new CustomEvent(chatConstants.ACTION_OPEN_CHAT_ROOM, {
-      detail: {room},
-    })));
+    .then(room => {
+      if (!room) {
+        throw new Error('The platform answers not found for the room');
+      }
+      return document.dispatchEvent(new CustomEvent(chatConstants.ACTION_OPEN_CHAT_ROOM, {
+        detail: {room},
+      }));
+    });
 }
 
 /**
