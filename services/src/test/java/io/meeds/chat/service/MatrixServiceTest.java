@@ -894,6 +894,45 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
   }
 
+  /**
+   * Runs the real DAO over HSQLDB: {@code getById} answers the room of an id
+   * when its status is {@code ENABLED} only. A room whose chat is disabled, or
+   * is being enabled or disabled, is answered null, which {@code byRoomId}
+   * answers 404 for; a disabled room is answered when the caller asks for it.
+   */
+  @Test
+  void getByIdAnswersTheRoomOfAnEnabledChatOnly() throws Exception {
+    String enabled = "!getByIdStatusA";
+    String disabled = "!getByIdStatusB";
+    String enableInProgress = "!getByIdStatusC";
+    String disabledInProgress = "!getByIdStatusD";
+    String unknown = "!getByIdStatusE";
+    matrixService.linkSpaceToMatrixRoom(987654331L, enabled, RoomStatus.ENABLED);
+    matrixService.linkSpaceToMatrixRoom(987654332L, disabled, RoomStatus.DISABLED);
+    matrixService.linkSpaceToMatrixRoom(987654333L, enableInProgress, RoomStatus.ENABLE_IN_PROGRESS);
+    matrixService.linkSpaceToMatrixRoom(987654334L, disabledInProgress, RoomStatus.DISABLED_IN_PROGRESS);
+    try {
+      assertNotNull(matrixService.getById(enabled));
+      assertEquals(RoomStatus.ENABLED.name(), matrixService.getById(enabled).getStatus());
+      assertNull(matrixService.getById(disabled));
+      assertNull(matrixService.getById(enableInProgress));
+      assertNull(matrixService.getById(disabledInProgress));
+      assertNull(matrixService.getById(unknown));
+
+      // a disabled room is answered when the caller asks for it, a room being
+      // enabled or disabled is not
+      assertNotNull(matrixService.getById(disabled, true));
+      assertNull(matrixService.getById(enableInProgress, true));
+      assertNull(matrixService.getById(disabledInProgress, true));
+    } finally {
+      matrixService.deleteRoom(enabled);
+      matrixService.deleteRoom(disabled);
+      matrixService.deleteRoom(enableInProgress);
+      matrixService.deleteRoom(disabledInProgress);
+    }
+    assertNull(matrixService.getById(enabled));
+  }
+
   @Test
   void enableSpaceChat() throws Exception {
     Space space = getSpaceInstance(1);
