@@ -9,6 +9,11 @@ const reactionEvents = new Map();
 const lastMessagesByRoom = new Map();
 let isPolling = false;
 const messageTimestampsMap = new Map();
+// the events the /messages answer of a room's last message holds, by that last message
+const lastMessageKnownEvents = new WeakMap();
+// the record of the room events the server answered 404 to the current Matrix
+// user (see getEventsNotFound)
+let eventsNotFound = null;
 
 
 // variables that will be get from the server
@@ -18,6 +23,10 @@ const DEFAULT_ROOM_AVATAR = '/matrix/img/room-default.jpg';
 const MATRIX_SYNC_SINCE = 'matrix-sync-since';
 const MATRIX_SYNC_TIMEOUT = 30000;
 const MATRIX_ACTION_MESSAGE_RECEIVED = 'matrix-message-received';
+const EVENTS_NOT_FOUND_KEY = 'matrix-events-not-found';
+const EVENTS_NOT_FOUND_MAX = 2000;
+const EVENTS_NOT_FOUND_SEPARATOR = '|';
+const ROOM_BY_ID_ERROR = 'Get Room by Room Id : the request failed';
 const PUSH_APP_ID = 'exo.matrix.app';
 const PUSH_APP_DISPLAY_NAME = 'Meeds application';
 
@@ -339,8 +348,18 @@ export async function processEvents(response, isInitialSync) {
               emoji: emojiKey,
               userId: sender
             });
-            const targetEvent = await getEvent(roomId, relatedEventId);
-            const targetMessageBody = getFormattedMessageBody(targetEvent);
+            // The target is only read for its body, which the drawer shows as the
+            // room's last message (ChatButton.reactionReceived). The sync's own
+            // timeline holds it when it is recent; a sync that starts over
+            // carries a reaction of every room and sends no request for it, and
+            // the body stays null, which leaves the drawer's text as it is.
+            const targetInTimeline = roomEvents.find(ev => ev.event_id === relatedEventId);
+            let targetMessageBody = null;
+            if (targetInTimeline) {
+              targetMessageBody = getFormattedMessageBody(targetInTimeline);
+            } else if (!isInitialSync) {
+              targetMessageBody = getFormattedMessageBody(await getEvent(roomId, relatedEventId));
+            }
             document.dispatchEvent(new CustomEvent('matrix-message-reaction-added', {
               detail: {
                 roomId: roomId,
@@ -364,9 +383,16 @@ export async function processEvents(response, isInitialSync) {
             if (!room.updated) {
               room.updated = new Date().getTime();
             }
-            if (localStorage.getItem('matrix_user_id') !== e.sender) {
+            // a sync that starts over lists the rooms with the members' joins: the
+            // room list is loaded from the same state, nothing is joined by them
+            if (!isInitialSync && localStorage.getItem('matrix_user_id') !== e.sender) {
               getRoomById(roomId).then(roomItem => {
-                document.dispatchEvent(new CustomEvent('matrix-joined-room', { detail: roomItem }));
+                if (roomItem) {
+                  document.dispatchEvent(new CustomEvent('matrix-joined-room', { detail: roomItem }));
+                }
+              }).catch(error => {
+                // a room that cannot be read now is not announced
+                console.error('Error reading the room of a member who joined', error);
               });
             }
           }
@@ -802,17 +828,27 @@ export function openSpaceRoom(spaceId) {
   });
 }
 
-export function getRoomById(roomId) {
-  return fetch(`/matrix/rest/matrix/byRoomId?roomId=${roomId}`, {
+/**
+ * Gets the room of the platform of a Matrix room id. The platform answers 404
+ * when the room doesn't exist or the user cannot access it. That answer is not
+ * remembered: the room can be created, enabled or opened to the user while the
+ * page is open.
+ *
+ * @param {string} roomId Matrix room id
+ * @returns {Promise<object>} the room, null when the platform answers 404,
+ *          rejected when the request failed
+ */
+export async function getRoomById(roomId) {
+  const resp = await fetch(`/matrix/rest/matrix/byRoomId?roomId=${roomId}`, {
     method: 'GET',
     credentials: 'include',
-  }).then(resp => {
-    if (!resp?.ok) {
-      throw new Error('Get Room by Room Id : Response code indicates a server error or space not found', resp);
-    } else {
-      return resp.json();
-    }
   });
+  if (resp?.status === 404) {
+    return null;
+  } else if (resp?.ok) {
+    return resp.json();
+  }
+  throw new Error(ROOM_BY_ID_ERROR);
 }
 
 export async function startMatrixSyncLoop(matrixFilterId) {
@@ -2147,13 +2183,99 @@ export async function findReactionEventId(emoji, targetEventId, userId, roomId) 
   return match?.event_id || null;
 }
 
-function fetchEvent(roomId, eventId) {
+/**
+ * The record of the events the server answered "not found" to the current
+ * Matrix user: events that are missing, purged by the server's retention, or
+ * that the user cannot see. The answer is a 404 whose body is the server's
+ * M_NOT_FOUND, and it holds for the room the event was read through: the
+ * server answers it for an event that is not in that room, as for one that is
+ * in none. An event is therefore recorded by its room and its id. Such an
+ * event is not asked again through the same room: it is kept in the browser,
+ * per Matrix user, so that it survives the next page loads, and holds at most
+ * the newest EVENTS_NOT_FOUND_MAX entries. Any other answer (401, 403, 429, a
+ * failed request, a 404 that is not the server's own...) says nothing about the
+ * event and is not recorded.
+ *
+ * @returns {{userId: string, keys: Set<string>}} the record of the current Matrix user
+ */
+function getEventsNotFound() {
+  const userId = localStorage.getItem('matrix_user_id');
+  if (eventsNotFound?.userId !== userId) {
+    eventsNotFound = {userId, keys: new Set(readStoredEventsNotFound(userId))};
+  }
+  return eventsNotFound;
+}
+
+function eventNotFoundKey(roomId, eventId) {
+  return `${roomId}${EVENTS_NOT_FOUND_SEPARATOR}${eventId}`;
+}
+
+function readStoredEventsNotFound(userId) {
+  try {
+    const keys = JSON.parse(localStorage.getItem(`${EVENTS_NOT_FOUND_KEY}::${userId}`));
+    // a stored value that is not a room-keyed entry is ignored
+    return Array.isArray(keys) ? keys.filter(key => typeof key === 'string' && key.includes(EVENTS_NOT_FOUND_SEPARATOR)) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function isEventNotFound(roomId, eventId) {
+  return getEventsNotFound().keys.has(eventNotFoundKey(roomId, eventId));
+}
+
+function recordEventNotFound(roomId, eventId) {
+  const record = getEventsNotFound();
+  const key = eventNotFoundKey(roomId, eventId);
+  // another tab of the same user may have recorded events since this one read the record
+  readStoredEventsNotFound(record.userId).forEach(storedKey => record.keys.add(storedKey));
+  record.keys.delete(key);
+  record.keys.add(key);
+  while (record.keys.size > EVENTS_NOT_FOUND_MAX) {
+    record.keys.delete(record.keys.values().next().value);
+  }
+  try {
+    localStorage.setItem(`${EVENTS_NOT_FOUND_KEY}::${record.userId}`, JSON.stringify([...record.keys]));
+  } catch (e) {
+    // the storage is full or unavailable: the record stays in memory for this page
+  }
+}
+
+/**
+ * Tells whether the body of a 404 answer to an event read is the Matrix server's
+ * own M_NOT_FOUND. A 404 that is not (an HTML error page for instance) says
+ * nothing about the event.
+ *
+ * @param {Response} response the 404 answer to an event read
+ * @returns {Promise<boolean>} true when the event is not found
+ */
+async function isEventNotFoundAnswer(response) {
+  const body = await response.clone().json().catch(() => null);
+  return body?.errcode === 'M_NOT_FOUND';
+}
+
+/**
+ * Requests an event of a room, except when the server already answered 404 for
+ * that event through that room: the answer is then replayed without a request.
+ *
+ * @param {string} roomId Matrix room id
+ * @param {string} eventId Matrix event id
+ * @returns {Promise<Response>} the server's answer, or the 404 it gave before
+ */
+async function fetchEvent(roomId, eventId) {
+  if (isEventNotFound(roomId, eventId)) {
+    return new Response('{"errcode":"M_NOT_FOUND"}', {status: 404});
+  }
   const url = `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`;
-  return fetch(url, {
+  const response = await fetch(url, {
     headers: {
       'Authorization': `Bearer ${localStorage.getItem('matrix_access_token')}`
     }
   });
+  if (response.status === 404 && await isEventNotFoundAnswer(response)) {
+    recordEventNotFound(roomId, eventId);
+  }
+  return response;
 }
 
 export async function getEvent(roomId, eventId) {
@@ -2166,9 +2288,9 @@ export async function getEvent(roomId, eventId) {
   return await response.json();
 }
 
-export async function isEventRedacted(roomId, eventId) {
+export async function isEventRedacted(roomId, eventId, knownEvents) {
   try {
-    const event = await getEvent(roomId, eventId);
+    const event = knownEvents?.get(eventId) ?? await getEvent(roomId, eventId);
     return !!event.unsigned?.redacted_because;
   } catch (e) {
     console.warn(`Could not fetch event ${eventId}:`, e.message);
@@ -2187,6 +2309,9 @@ export async function getRoomLastMessage(roomId) {
   let from = null;
   const maxIterations = 5;
   let iterations = 0;
+  // the events the answers hold, by id: a reaction's target and a redaction's
+  // event are taken from there before any request
+  const knownEvents = new Map();
 
   while (limit <= maxLimit && iterations < maxIterations) {
     const params = new URLSearchParams({
@@ -2212,6 +2337,7 @@ export async function getRoomLastMessage(roomId) {
 
     const data = await response.json();
     const events = data.chunk || [];
+    events.forEach(event => knownEvents.set(event.event_id, event));
 
     if (events.length === 0 && !data.next_batch) {
       break;
@@ -2225,7 +2351,7 @@ export async function getRoomLastMessage(roomId) {
         const relatedEventId = event.content?.['m.relates_to']?.event_id;
         if (!relatedEventId) {continue;}
 
-        const redacted = await isEventRedacted(roomId, relatedEventId);
+        const redacted = await isEventRedacted(roomId, relatedEventId, knownEvents);
         if (redacted) {continue;}
       }
 
@@ -2233,7 +2359,7 @@ export async function getRoomLastMessage(roomId) {
         const redactedEventId = event.redacts;
         if (!redactedEventId) {continue;}
 
-        const redactedEvent = await getEvent(roomId, redactedEventId);
+        const redactedEvent = knownEvents.get(redactedEventId) ?? await getEvent(roomId, redactedEventId);
         if (!redactedEvent) {continue;}
         if (redactedEvent.type === 'm.reaction') {continue;}
       }
@@ -2244,6 +2370,7 @@ export async function getRoomLastMessage(roomId) {
     }
 
     if (lastMessage) {
+      lastMessageKnownEvents.set(lastMessage, knownEvents);
       return lastMessage;
     }
 
@@ -2286,7 +2413,8 @@ export async function buildRoomLastMessage(e, type, roomItem, roomData) {
   case 'm.reaction': {
     const reactionKey = e.content?.['m.relates_to']?.key;
     const reactedEventId = e.content?.['m.relates_to']?.event_id;
-    let target = roomData?.timeline?.events?.find(ev => ev.event_id === reactedEventId);
+    let target = roomData?.timeline?.events?.find(ev => ev.event_id === reactedEventId)
+      || lastMessageKnownEvents.get(e)?.get(reactedEventId);
     if (!target && reactedEventId) {
       target = await getEvent(roomItem.id, reactedEventId);
     }
