@@ -5,10 +5,6 @@ export function registerChatExtensions(chatTitle, chatUnavailableMessage) {
     const room = await matrixService.getSpaceRoom(space.id);
     return room.status === 'ENABLED';
   };
-  const showChatUnavailable = () => document.dispatchEvent(new CustomEvent('alert-message', {detail: {
-    alertType: 'info',
-    alertMessage: chatUnavailableMessage,
-  }}));
   const profileExtensionAction = {
     id: 'profile-matrix-chat',
     title: chatTitle,
@@ -29,13 +25,7 @@ export function registerChatExtensions(chatTitle, chatUnavailableMessage) {
     click: (profile) => {
       const userName = profile.userName || profile.username;
       if (userName) {
-        matrixService.getMatrixIdOfUser(userName).then(invitedUserMatrixId => {
-          if (invitedUserMatrixId) {
-            matrixService.openDMRoom(eXo.env.portal.userName, userName, matrixServerName, matrixUserId, invitedUserMatrixId);
-          } else {
-            showChatUnavailable();
-          }
-        }).catch(showChatUnavailable);
+        matrixService.openChatWithPerson(userName, chatUnavailableMessage);
       } else {
         matrixService.openSpaceRoom(profile.id);
       }
