@@ -53,14 +53,8 @@ export default {
       event.preventDefault();
       event.stopPropagation();
       if(this.identityType === 'USER_TIPTIP') {
-        this.$userService.getUser(this.identityId).then(data => {
-          const userName = data.userName || data.username;
-          this.$matrixService.getMatrixIdOfUser(userName).then(contactMatrixId => {
-            if(contactMatrixId) {
-              this.$matrixService.openDMRoom(eXo.env.portal.userName, data.userName, matrixServerName, matrixUserId, contactMatrixId);
-            }
-          });
-        });
+        // the identity id of a user popover is the username
+        this.$matrixService.openChatWithPerson(this.identityId, this.$t('matrix.chat.open.unavailable'));
       } else if (this.identityType === 'space'){
         this.$matrixService.openSpaceRoom(this.identityId);
       }

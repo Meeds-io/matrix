@@ -1,6 +1,10 @@
 import * as matrixService from './js/MatrixService.js';
 
-export function registerChatExtensions(chatTitle) {
+export function registerChatExtensions(chatTitle, chatUnavailableMessage) {
+  const isSpaceChatEnabled = async space => {
+    const room = await matrixService.getSpaceRoom(space.id);
+    return room.status === 'ENABLED';
+  };
   const profileExtensionAction = {
     id: 'profile-matrix-chat',
     title: chatTitle,
@@ -8,26 +12,20 @@ export function registerChatExtensions(chatTitle) {
     class: 'fas fa-comments',
     iconOnly: true,
     order: 10,
-    enabled: async function(identity) {
-      const userIdentifier = identity.userName || identity.username;
-      if (userIdentifier) {
-        const matrixUserId = await matrixService.getMatrixIdOfUser(userIdentifier);
-        return identity?.enabled && identity.username !== eXo.env.portal.userName
-               && localStorage.getItem('matrix_user_id')
-               && matrixUserId;
-      } else {
-        const room = await matrixService.getSpaceRoom(identity.id);
-        return room.status === 'ENABLED';
+    // Evaluated synchronously by the user lists: no request for a person
+    enabled: function(identity) {
+      const userName = identity?.userName || identity?.username;
+      if (userName) {
+        return identity.enabled !== false && !identity.deleted
+               && userName !== eXo.env.portal.userName
+               && matrixUserId !== 'null';
       }
+      return isSpaceChatEnabled(identity);
     },
     click: (profile) => {
       const userName = profile.userName || profile.username;
       if (userName) {
-        matrixService.getMatrixIdOfUser(userName).then(invitedUserMatrixId => {
-          if (invitedUserMatrixId) {
-            matrixService.openDMRoom(eXo.env.portal.userName, userName, matrixServerName, matrixUserId, invitedUserMatrixId);
-          }
-        });
+        matrixService.openChatWithPerson(userName, chatUnavailableMessage);
       } else {
         matrixService.openSpaceRoom(profile.id);
       }
