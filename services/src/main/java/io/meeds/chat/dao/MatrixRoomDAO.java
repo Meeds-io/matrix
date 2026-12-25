@@ -46,7 +46,13 @@ public interface MatrixRoomDAO extends JpaRepository<RoomEntity, Long> {
 
   public List<RoomEntity> findByFirstParticipantOrSecondParticipant(String userOne, String userTwo);
 
-  public RoomEntity findByRoomIdStartsWith(String roomId);
+  /**
+   * @param roomId an id of the room
+   * @param otherRoomId another id of the room
+   * @return the rooms of these ids, by record order
+   */
+  @Query("SELECT m FROM MatrixRoom m WHERE m.roomId = ?1 OR m.roomId = ?2 ORDER BY m.id")
+  public List<RoomEntity> findByEitherRoomId(String roomId, String otherRoomId);
 
   public List<RoomEntity> findBySpaceIdIsNotNull();
 

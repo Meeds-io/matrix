@@ -24,7 +24,6 @@ import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
 import org.exoplatform.commons.api.settings.data.Scope;
-import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.services.resources.LocaleConfig;
@@ -737,11 +736,18 @@ class ChatNotificationServiceTest extends MatrixBaseTest {
     assertThrows(IllegalStateException.class,
                  () -> chatNotificationService.markRoomAsRead("demo", roomId, "evtRead", null));
 
-    // guards of the read anchor
-    assertThrows(ObjectNotFoundException.class,
-                 () -> chatNotificationService.markRoomAsRead("demo", "!unknown:matrix.meeds.tn", "evt", null));
-    assertThrows(IllegalAccessException.class,
-                 () -> chatNotificationService.markRoomAsRead("john", roomId, "evtRead", null));
+    // guards of the read anchor: the marker is set by a member of the room only
+    IllegalAccessException unknownRoom =
+                                       assertThrows(IllegalAccessException.class,
+                                                    () -> chatNotificationService.markRoomAsRead("demo",
+                                                                                                 "!unknown:matrix.meeds.tn",
+                                                                                                 "evt",
+                                                                                                 null));
+    IllegalAccessException notInRoom =
+                                     assertThrows(IllegalAccessException.class,
+                                                  () -> chatNotificationService.markRoomAsRead("john", roomId, "evtRead", null));
+    assertEquals("Not a member of this room", unknownRoom.getMessage());
+    assertEquals("Not a member of this room", notInRoom.getMessage());
     assertThrows(IllegalArgumentException.class, () -> chatNotificationService.markRoomAsRead("demo", roomId, "", null));
   }
 

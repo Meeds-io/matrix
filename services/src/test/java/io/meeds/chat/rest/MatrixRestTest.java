@@ -42,6 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -52,7 +53,6 @@ import java.util.Date;
 import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
-import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,6 +64,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureWebMvc;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -273,6 +274,7 @@ class MatrixRestTest {
     RoomList roomsList = new RoomList();
     roomsList.setTotalUnreadMessages(5);
     roomsList.setRooms(List.of(roomEntity1, roomEntity2, privateRoomEntity1));
+    when(matrixService.canAccess(any(Room.class), eq(SIMPLE_USER))).thenReturn(true);
 
     when(spaceService.getMemberSpacesIds(SIMPLE_USER,
                                          0,
@@ -300,6 +302,46 @@ class MatrixRestTest {
                                                                                .contentType(MediaType.APPLICATION_JSON)
                                                                                .content(asJsonString(roomsList)));
     response1.andExpect(status().isOk());
+  }
+
+  /**
+   * The processed list holds the rooms the user can access, and the unread total
+   * counts their messages only.
+   */
+  @Test
+  void processRoomsLeavesOutARoomTheUserCannotAccess() throws Exception {
+    Room accessibleRoom = new Room();
+    accessibleRoom.setRoomId("!testRoom1:matrix.meeds.tn");
+    accessibleRoom.setSpaceId(1L);
+    accessibleRoom.setStatus(RoomStatus.ENABLED.name());
+    Room refusedRoom = new Room();
+    refusedRoom.setRoomId("!testRoom2:matrix.meeds.tn");
+    refusedRoom.setSpaceId(2L);
+    refusedRoom.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.getById("!testRoom1", true)).thenReturn(accessibleRoom);
+    when(matrixService.getById("!testRoom2", true)).thenReturn(refusedRoom);
+    when(matrixService.canAccess(accessibleRoom, SIMPLE_USER)).thenReturn(true);
+    when(matrixService.canAccess(refusedRoom, SIMPLE_USER)).thenReturn(false);
+    Space space = new Space();
+    space.setId(1);
+    space.setDisplayName("Space of Heroes");
+    space.setMembers(new String[0]);
+    when(spaceService.getSpaceById(1L)).thenReturn(space);
+
+    RoomList roomsList = new RoomList();
+    roomsList.setTotalUnreadMessages(6);
+    roomsList.setRooms(List.of(createRoomEntity(1), createRoomEntity(2), createRoomEntity(3)));
+    MockHttpServletResponse response = mockMvc.perform(post(REST_PATH + "/processRooms").with(simpleUser())
+                                                                                        .contentType(MediaType.APPLICATION_JSON)
+                                                                                        .content(asJsonString(roomsList)))
+                                              .andExpect(status().isOk())
+                                              .andReturn()
+                                              .getResponse();
+    RoomList processedRooms = fromJsonString(response.getContentAsString(), RoomList.class);
+    assertNotNull(processedRooms);
+    assertEquals(List.of("!testRoom1:matrix.meeds.tn"), processedRooms.getRooms().stream().map(RoomEntity::getId).toList());
+    // 6 unread, of which 2 and 3 are in the rooms left out
+    assertEquals(1, processedRooms.getTotalUnreadMessages());
   }
 
   private void createUserIdentity(String userName) {
@@ -428,7 +470,8 @@ class MatrixRestTest {
     ResultActions response1 = mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser())
                                                                           .contentType(MediaType.APPLICATION_JSON)
                                                                           .param("roomId", roomId));
-    response1.andExpect(status().isOk());
+    response1.andExpect(status().isOk())
+             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
   }
 
   /**
@@ -499,21 +542,47 @@ class MatrixRestTest {
     String roomId = "!testRoomIdentifier:matrix.meeds.tn";
     ResultActions response = mockMvc.perform(get(REST_PATH + "/dmRoom").with(simpleUser())
                                                                        .contentType(MediaType.APPLICATION_JSON)
-                                                                       .param("firstParticipant", "userOne")
+                                                                       .param("firstParticipant", SIMPLE_USER)
                                                                        .param("secondParticipant", "userTwo"));
     response.andExpect(status().isNotFound());
 
     Room room = new Room();
     room.setRoomId(roomId);
     room.setSpaceId(null);
-    room.setFirstParticipant("userOne");
+    room.setFirstParticipant(SIMPLE_USER);
     room.setSecondParticipant("userTwo");
-    when(matrixService.getDirectMessagingRoom(eq("userOne"), eq("userTwo"))).thenReturn(room);
+    when(matrixService.getDirectMessagingRoom(eq(SIMPLE_USER), eq("userTwo"))).thenReturn(room);
+    when(matrixService.getDirectMessagingRoom(eq("userTwo"), eq(SIMPLE_USER))).thenReturn(room);
     ResultActions response1 = mockMvc.perform(get(REST_PATH + "/dmRoom").with(simpleUser())
                                                                         .contentType(MediaType.APPLICATION_JSON)
-                                                                        .param("firstParticipant", "userOne")
+                                                                        .param("firstParticipant", SIMPLE_USER)
                                                                         .param("secondParticipant", "userTwo"));
-    response1.andExpect(status().isOk());
+    response1.andExpect(status().isOk())
+             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    mockMvc.perform(get(REST_PATH + "/dmRoom").with(simpleUser())
+                                              .param("firstParticipant", "userTwo")
+                                              .param("secondParticipant", SIMPLE_USER))
+           .andExpect(status().isOk());
+  }
+
+  /**
+   * The room of two users is read by one of them: any other user is refused.
+   */
+  @Test
+  void getDirectMessagingRoomRefusesAUserWhoIsNotAParticipant() throws Exception {
+    Room room = new Room();
+    room.setRoomId("!testRoomIdentifier:matrix.meeds.tn");
+    room.setFirstParticipant("userOne");
+    room.setSecondParticipant("userTwo");
+    when(matrixService.getDirectMessagingRoom("userOne", "userTwo")).thenReturn(room);
+    for (String secondParticipant : new String[] { "userTwo", "userThree" }) {
+      mockMvc.perform(get(REST_PATH + "/dmRoom").with(simpleUser())
+                                                .param("firstParticipant", "userOne")
+                                                .param("secondParticipant", secondParticipant))
+             .andExpect(status().isForbidden())
+             .andExpect(status().reason("Only a participant can get a direct messaging room"));
+    }
+    verify(matrixService, never()).getDirectMessagingRoom(anyString(), anyString());
   }
 
   @Test
@@ -560,25 +629,53 @@ class MatrixRestTest {
     verify(matrixSynchronizationService, never()).synchronizeSpaces();
   }
 
+  /**
+   * A member, a manager or a super manager of an existing space gets its chat
+   * room, or 404 when the space has none. Any other request is refused.
+   */
   @Test
   void getMatrixRoomBySpaceId() throws Exception {
     ResultActions response = mockMvc.perform(get(REST_PATH).with(adminUser()).contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isBadRequest());
 
-    response = mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1").contentType(MediaType.APPLICATION_JSON));
-    response.andExpect(status().isNotFound());
+    // no space of that number
+    when(spaceService.isSuperManager(SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "9"))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not allowed to access the chat of this space"));
+    when(spaceService.isSuperManager(SIMPLE_USER)).thenReturn(false);
 
     Space space = new Space();
+    space.setId(1);
     space.setAvatarUrl("/avatar/of/the/space");
     space.setDisplayName("Test space");
+    space.setMembers(new String[0]);
     when(spaceService.getSpaceById("1")).thenReturn(space);
-    when(spaceService.isMember(space, SIMPLE_USER)).thenReturn(true);
     Room room = new Room();
     room.setRoomId("!testRoom:matrix.meeds.tn");
     room.setSpaceId(1L);
     when(matrixService.getRoomBySpace(space)).thenReturn(room);
-    response = mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1").contentType(MediaType.APPLICATION_JSON));
-    response.andExpect(status().isOk());
+
+    // a user who cannot open the space
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1"))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not allowed to access the chat of this space"));
+    verify(matrixService, never()).getRoomBySpace(space);
+
+    when(spaceService.isMember(space, SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1"))
+           .andExpect(status().isOk())
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    when(matrixService.getRoomBySpace(space)).thenReturn(null);
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1")).andExpect(status().isNotFound());
+
+    when(matrixService.getRoomBySpace(space)).thenReturn(room);
+    when(spaceService.isMember(space, SIMPLE_USER)).thenReturn(false);
+    when(spaceService.isManager(space, SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1")).andExpect(status().isOk());
+    when(spaceService.isManager(space, SIMPLE_USER)).thenReturn(false);
+    when(spaceService.isSuperManager(SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(get(REST_PATH).with(simpleUser()).param("spaceId", "1")).andExpect(status().isOk());
   }
 
   @Test
@@ -820,6 +917,7 @@ class MatrixRestTest {
                                                          .param("roomId", "!roomIdentifier:matrix.exo.tn")
                                                          .contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isNotFound());
+    response.andExpect(status().reason("There is no room with this ID"));
 
     Room room = new Room();
     room.setRoomId("!testRoom:matrix.meeds.tn");
@@ -843,7 +941,8 @@ class MatrixRestTest {
     response = mockMvc.perform(get(REST_PATH + "/byRoom").with(simpleUser())
                                                          .param("roomId", "!testRoom:matrix.meeds.tn")
                                                          .contentType(MediaType.APPLICATION_JSON));
-    response.andExpect(status().isOk());
+    response.andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
 
     room.setSpaceId(null);
     room.setFirstParticipant(SIMPLE_USER);
@@ -855,7 +954,14 @@ class MatrixRestTest {
     response = mockMvc.perform(get(REST_PATH + "/byRoom").with(simpleUser())
                                                          .param("roomId", "!testRoom:matrix.meeds.tn")
                                                          .contentType(MediaType.APPLICATION_JSON));
-    response.andExpect(status().isOk());
+    response.andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+
+    // 404 for a room the user cannot access
+    when(matrixService.canAccess(room, SIMPLE_USER)).thenReturn(false);
+    mockMvc.perform(get(REST_PATH + "/byRoom").with(simpleUser()).param("roomId", "!testRoom:matrix.meeds.tn"))
+           .andExpect(status().isNotFound())
+           .andExpect(status().reason("There is no room with this ID"));
   }
 
   @Test
@@ -864,11 +970,17 @@ class MatrixRestTest {
                                                                         .contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isBadRequest());
 
+    mockMvc.perform(get(REST_PATH + "/dmRooms").with(simpleUser()).param("user", "john"))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Only the user can list their direct messaging rooms"));
+    verify(matrixService, never()).getMatrixDMRoomsOfUser(anyString());
+
     response = mockMvc.perform(get(REST_PATH + "/dmRooms").with(simpleUser())
-                                                          .param("user", "john")
+                                                          .param("user", SIMPLE_USER)
                                                           .contentType(MediaType.APPLICATION_JSON));
     response.andExpect(status().isOk());
-    response.andExpect(content().string("{}"));
+    response.andExpect(content().string("{}"))
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
 
     Room room = new Room();
     room.setRoomId("!ThisIsARoom:matrix.meeds.tn");
@@ -1274,7 +1386,7 @@ class MatrixRestTest {
     response = mockMvc.perform(get(REST_PATH + "/spaceChatSetting/1").with(simpleUser())
                                                                      .contentType(MediaType.APPLICATION_FORM_URLENCODED));
 
-    response.andExpect(status().isBadRequest());
+    response.andExpect(status().isForbidden());
 
     Space space = new Space();
     space.setId(1);
@@ -1286,6 +1398,13 @@ class MatrixRestTest {
     spaceRoom.setSpaceId(1L);
     spaceRoom.setStatus(RoomStatus.ENABLED.name());
 
+    // a user who cannot access the space
+    mockMvc.perform(get(REST_PATH + "/spaceChatSetting/1").with(simpleUser()))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not allowed to access the chat of this space"));
+    verify(matrixService, never()).getRoomBySpace(space);
+    when(spaceService.canViewSpace(space, SIMPLE_USER)).thenReturn(true);
+
     SpaceTemplateSetting spaceTemplateSetting = new SpaceTemplateSetting(1, "Template One", "/icon.png", true, true);
     ChatSettingsEntity chatSettings = new ChatSettingsEntity(true, true, true, List.of(spaceTemplateSetting));
     when(matrixService.loadChatSettings(anyString(), any())).thenReturn(chatSettings);
@@ -1294,12 +1413,59 @@ class MatrixRestTest {
     response = mockMvc.perform(get(REST_PATH + "/spaceChatSetting/1").with(simpleUser())
                                                                      .contentType(MediaType.APPLICATION_FORM_URLENCODED));
 
-    response.andExpect(status().isOk());
+    response.andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
     response.andExpect(content().string("""
         {
           "chatAuthorizedForSpace": true
         }
         """));
+  }
+
+  /**
+   * A user who can access the space gets its chat room, or 404 when the space
+   * has none, and a manager also gets a disabled one. Any other request is
+   * refused.
+   */
+  @Test
+  void getSpaceRoom() throws Exception {
+    Space space = new Space();
+    space.setId(1);
+    space.setDisplayName("Test space");
+    space.setMembers(new String[0]);
+    when(spaceService.getSpaceById(1L)).thenReturn(space);
+    Room room = new Room();
+    room.setRoomId("!spaceRoom:matrix.meeds.tn");
+    room.setSpaceId(1L);
+    room.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.getById("!spaceRoom", true)).thenReturn(room);
+
+    // a space the user cannot open
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "9"))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not allowed to access the chat of this space"));
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1"))
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not allowed to access the chat of this space"));
+    when(matrixService.getRoomBySpace(space)).thenReturn(room);
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1")).andExpect(status().isForbidden());
+    verify(matrixService, never()).getRoomBySpace(space);
+    verify(matrixService, never()).getRoomBySpace(space, true);
+
+    when(spaceService.canViewSpace(space, SIMPLE_USER)).thenReturn(true);
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.id").value("!spaceRoom:matrix.meeds.tn"))
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    when(matrixService.getRoomBySpace(space)).thenReturn(null);
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1")).andExpect(status().isNotFound());
+
+    room.setStatus(RoomStatus.DISABLED.name());
+    when(spaceService.canManageSpace(space, SIMPLE_USER)).thenReturn(true);
+    when(matrixService.getRoomBySpace(space, true)).thenReturn(room);
+    mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.status").value(RoomStatus.DISABLED.name()));
   }
 
   @Test
@@ -1310,15 +1476,14 @@ class MatrixRestTest {
            .andExpect(status().isNoContent());
     verify(chatNotificationService).markRoomAsRead("user", "!room:matrix.meeds.tn", "$evt", 5000L);
 
-    doThrow(new ObjectNotFoundException("not found")).when(chatNotificationService)
-                                                     .markRoomAsRead("user", "!unknown:matrix.meeds.tn", "$evt", null);
-    mockMvc.perform(post(REST_PATH + "/rooms/!unknown:matrix.meeds.tn/read").with(simpleUser()).param("eventId", "$evt"))
-           .andExpect(status().isNotFound());
-
-    doThrow(new IllegalAccessException("not a member")).when(chatNotificationService)
-                                                       .markRoomAsRead("user", "!other:matrix.meeds.tn", "$evt", null);
+    doThrow(new IllegalAccessException("Not a member of this room")).when(chatNotificationService)
+                                                                   .markRoomAsRead("user",
+                                                                                   "!other:matrix.meeds.tn",
+                                                                                   "$evt",
+                                                                                   null);
     mockMvc.perform(post(REST_PATH + "/rooms/!other:matrix.meeds.tn/read").with(simpleUser()).param("eventId", "$evt"))
-           .andExpect(status().isForbidden());
+           .andExpect(status().isForbidden())
+           .andExpect(status().reason("Not a member of this room"));
 
     mockMvc.perform(post(REST_PATH + "/rooms/!room:matrix.meeds.tn/read").param("eventId", "$evt"))
            .andExpect(status().isForbidden());

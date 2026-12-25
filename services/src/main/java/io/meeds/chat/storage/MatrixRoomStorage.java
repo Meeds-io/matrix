@@ -22,6 +22,7 @@ import io.meeds.chat.dao.MatrixRoomDAO;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.Room;
 import io.meeds.chat.entity.RoomEntity;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -126,13 +127,21 @@ public class MatrixRoomStorage {
     matrixRoomDAO.delete(roomEntity);
   }
 
+  /**
+   * @param roomId a room id
+   * @param includeDisabled whether a disabled room is returned too
+   * @return the room, or null
+   */
   public Room getById(String roomId, boolean includeDisabled) {
-    RoomEntity roomEntity = matrixRoomDAO.findByRoomIdStartsWith(roomId);
-    if (roomEntity != null && (roomEntity.getStatus().equals(RoomStatus.ENABLED)
-        || (includeDisabled && roomEntity.getStatus().equals(RoomStatus.DISABLED)))) {
-      return toRoomModel(roomEntity);
-    }
-    return null;
+    String storedRoomId = MatrixRoomIdUtils.toStoredRoomId(roomId);
+    return matrixRoomDAO.findByEitherRoomId(storedRoomId, MatrixRoomIdUtils.toFullRoomId(storedRoomId))
+                        .stream()
+                        .filter(entity -> storedRoomId.equals(MatrixRoomIdUtils.toStoredRoomId(entity.getRoomId())))
+                        .filter(entity -> entity.getStatus() == RoomStatus.ENABLED
+                            || (includeDisabled && entity.getStatus() == RoomStatus.DISABLED))
+                        .findFirst()
+                        .map(MatrixRoomStorage::toRoomModel)
+                        .orElse(null);
   }
 
   /**

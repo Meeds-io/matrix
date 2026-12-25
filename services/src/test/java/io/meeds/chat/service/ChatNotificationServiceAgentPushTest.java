@@ -91,10 +91,6 @@ class ChatNotificationServiceAgentPushTest {
 
   @BeforeEach
   void setUp() throws Exception {
-    lenient().when(matrixService.extractRoomId(anyString())).thenAnswer(invocation -> {
-      String id = invocation.getArgument(0);
-      return id.endsWith(":matrix.exo.tn") ? id.substring(0, id.indexOf(':')) : id;
-    });
     Identity lea = new Identity(LOGIN);
     Profile profile = new Profile(lea);
     profile.setProperty(USER_MATRIX_ID, LEA_MATRIX_ID);
@@ -147,17 +143,6 @@ class ChatNotificationServiceAgentPushTest {
 
     when(matrixService.getById(ROOM_ID)).thenThrow(new IllegalStateException("non unique"));
     chatNotificationService.onAgentPushReceived(EVENT_ID, ROOM_ID, LOGIN);
-
-    verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
-    verifyNoInteractions(listenerService);
-  }
-
-  /** The room lookup matches a prefix: a longer stored id is another room. */
-  @Test
-  void roomFoundByPrefixOnlyIsIgnored() throws Exception {
-    when(matrixService.getById("!r")).thenReturn(room("!room", 7L));
-
-    chatNotificationService.onAgentPushReceived(EVENT_ID, "!r", LOGIN);
 
     verify(matrixService, never()).getRoomEventOrThrow(anyString(), anyString(), any());
     verifyNoInteractions(listenerService);

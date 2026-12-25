@@ -37,10 +37,8 @@ import io.meeds.mcp.server.plugin.SpaceScopeResolver;
  * other.
  * <p>
  * Only an enabled space room answers. A direct message, an unknown or
- * disabled room, a room found by prefix only, and any room that cannot be
- * read answer no space, so the call is refused. The room id is compared
- * exactly once both sides are normalised, since a room is stored either as
- * its local part or as its full id.
+ * disabled room, and any room that cannot be read answer no space, so the call
+ * is refused.
  */
 @Service("chatRoomSpaceScopeResolver")
 public class ChatRoomSpaceScopeResolver implements SpaceScopeResolver {
@@ -77,7 +75,7 @@ public class ChatRoomSpaceScopeResolver implements SpaceScopeResolver {
     }
     try {
       Room room = matrixService.getById(objectId);
-      if (room == null || !matrixService.extractRoomId(room.getRoomId()).equals(matrixService.extractRoomId(objectId))) {
+      if (room == null) {
         return null;
       }
       // a direct message has no space

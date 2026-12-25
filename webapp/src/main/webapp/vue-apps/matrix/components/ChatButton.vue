@@ -575,7 +575,7 @@ export default {
           }}));
         } else if (localStorage.getItem(keyToCheck) === 'true') {
           const roomIndex = this.rooms?.findIndex(room => room.id === roomId);
-          if (Number.isInteger(roomIndex) && !this.rooms[roomIndex].muted
+          if (roomIndex >= 0 && !this.rooms[roomIndex].muted
               && this.isUserStatusAvailable && this.isSoundOwner()) {
             this.$refs.messageAudio.play().catch((err) => {
               if (err.name === 'NotAllowedError'){

@@ -40,7 +40,6 @@ import org.exoplatform.commons.api.notification.model.UserSetting;
 import org.exoplatform.commons.api.notification.service.setting.UserSettingService;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
-import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.api.settings.data.Context;
 import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.commons.notification.impl.NotificationContextImpl;
@@ -279,20 +278,15 @@ public class ChatNotificationService {
    * @param roomId the Matrix room id
    * @param eventId the event read up to (high-water mark)
    * @param readTimestamp the timestamp of that event when known, else now
-   * @throws ObjectNotFoundException when the room is unknown
    * @throws IllegalAccessException when the user is not a member of the room
    */
-  public void markRoomAsRead(String userName, String roomId, String eventId, Long readTimestamp) throws ObjectNotFoundException,
-                                                                                                 IllegalAccessException {
+  public void markRoomAsRead(String userName, String roomId, String eventId, Long readTimestamp) throws IllegalAccessException {
     if (StringUtils.isAnyBlank(userName, roomId, eventId)) {
       throw new IllegalArgumentException("matrix.markRoomAsRead.invalidParameters");
     }
     Room room = matrixService.getById(roomId);
-    if (room == null) {
-      throw new ObjectNotFoundException("Room " + roomId + " not found");
-    }
-    if (!isRoomMember(userName, room)) {
-      throw new IllegalAccessException("User " + userName + " is not a member of room " + roomId);
+    if (room == null || !isRoomMember(userName, room)) {
+      throw new IllegalAccessException("Not a member of this room");
     }
     long watermark = resolveReadWatermark(userName, room, eventId, readTimestamp);
     if (!matrixService.markRoomAsRead(userName, room.getRoomId(), eventId)) {
@@ -464,8 +458,7 @@ public class ChatNotificationService {
   }
 
   /**
-   * Finds the enabled room of a space whose id is exactly the given one, both
-   * normalised: the room lookup matches a prefix.
+   * Finds the enabled room of a space.
    *
    * @param roomId the Matrix room id, local or full
    * @return the room, null when unknown, disabled, a direct message or
@@ -474,8 +467,7 @@ public class ChatNotificationService {
   private Room getSpaceRoom(String roomId) {
     try {
       Room room = StringUtils.isBlank(roomId) ? null : matrixService.getById(roomId);
-      if (room == null || room.getSpaceId() == null
-          || !matrixService.extractRoomId(room.getRoomId()).equals(matrixService.extractRoomId(roomId))) {
+      if (room == null || room.getSpaceId() == null) {
         return null;
       }
       return room;

@@ -219,7 +219,7 @@ export function createMatrixDMRoom(matrixIdUserTwo, serverName) {
 }
 
 export function getDMRoomsAccountData(userName) {
-  return fetch(`/matrix/rest/matrix/dmRooms?user=${userName}`, {
+  return fetch(`/matrix/rest/matrix/dmRooms?user=${encodeURIComponent(userName)}`, {
     method: 'GET',
   }).then(resp => {
     if (!resp?.ok) {
@@ -771,7 +771,7 @@ export function searchMessages(roomId, query, limit = 100) {
 }
 
 export function getDMRoom(firstParticipant, secondParticipant, serverName, firstUserMatrixId, secondUserMatrixId) {
-  return fetch(`/matrix/rest/matrix/dmRoom?firstParticipant=${firstParticipant}&secondParticipant=${secondParticipant}`, {
+  return fetch(`/matrix/rest/matrix/dmRoom?firstParticipant=${encodeURIComponent(firstParticipant)}&secondParticipant=${encodeURIComponent(secondParticipant)}`, {
     method: 'GET',
   }).then(resp => {
     if (!resp?.ok) {
