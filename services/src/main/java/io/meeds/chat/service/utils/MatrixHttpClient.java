@@ -473,6 +473,41 @@ public class MatrixHttpClient {
   }
 
   /**
+   * Lists the membership of every user a room holds one for, read as the account
+   * owning the access token.
+   *
+   * @param roomId the room id, complete or without this server's name
+   * @param accessToken the account's access token
+   * @param timeout the request timeout
+   * @return the membership ({@code join}, {@code invite}, {@code leave}...) by
+   *         Matrix user id, empty when the account may not read the members or
+   *         the server does not know the room
+   * @throws MatrixUnauthorizedException when the token is rejected
+   * @throws MatrixException when Synapse answers another error
+   * @throws IOException when the request fails or times out
+   * @throws InterruptedException when the request is interrupted
+   */
+  public Map<String, String> getRoomMemberships(String roomId,
+                                                String accessToken,
+                                                Duration timeout) throws IOException, InterruptedException {
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH
+        + URLEncoder.encode(MatrixRoomIdUtils.toFullRoomId(roomId), StandardCharsets.UTF_8) + "/members";
+    HttpResponse<String> response = sendBoundedGetRequest(url, accessToken, timeout);
+    Map<String, String> memberships = new HashMap<>();
+    if (response.statusCode() == 403 || response.statusCode() == 404) {
+      return memberships;
+    }
+    checkClientApiResponse(response, "listing the members of a room");
+    JSONArray events = new JSONObject(response.body()).optJSONArray("chunk");
+    for (int i = 0; events != null && i < events.length(); i++) {
+      JSONObject event = events.getJSONObject(i);
+      JSONObject content = event.optJSONObject("content");
+      memberships.put(event.optString("state_key"), content == null ? "" : content.optString("membership"));
+    }
+    return memberships;
+  }
+
+  /**
    * Replaces the {@code m.direct} account data of the user owning the access
    * token, which tells Matrix clients which of their rooms are direct messages
    * and with whom.

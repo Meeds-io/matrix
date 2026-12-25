@@ -44,6 +44,7 @@ import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
@@ -1921,6 +1922,62 @@ class MatrixHttpClientTest {
                                                                      eq(accessToken),
                                                                      eq(TIMEOUT)),
                               times(2));
+  }
+
+  /**
+   * The members of a room are read as the given account, within the timeout,
+   * the room id encoded in the path in each of its stored shapes.
+   */
+  @Test
+  void getRoomMemberships() throws Exception {
+    // a /members answer written by hand
+    when(responseOK.body()).thenReturn("""
+        {"chunk": [
+          {"type": "m.room.member", "state_key": "@john:matrix.exo.com", "content": {"membership": "join"}},
+          {"type": "m.room.member", "state_key": "@mary:matrix.exo.com", "content": {"membership": "invite"}},
+          {"type": "m.room.member", "state_key": "@paul:matrix.exo.com", "content": {"membership": "leave"}}
+        ]}
+        """);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any()))
+                      .thenReturn(responseOK);
+
+    Map<String, String> memberships = matrixHttpClient.getRoomMemberships("!legacyRoom", accessToken, TIMEOUT);
+
+    assertEquals(Map.of("@john:matrix.exo.com",
+                        "join",
+                        "@mary:matrix.exo.com",
+                        "invite",
+                        "@paul:matrix.exo.com",
+                        "leave"),
+                 memberships);
+    matrixHttpClient.getRoomMemberships(ROOM_V12_ID, accessToken, TIMEOUT);
+    String roomsPath = "http://matrix:8008/_matrix/client/v3/rooms/";
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(roomsPath + "%21legacyRoom%3Amatrix.exo.com/members",
+                                                                     accessToken,
+                                                                     TIMEOUT));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(roomsPath + "%21" + ROOM_V12_ID.substring(1) + "/members",
+                                                                     accessToken,
+                                                                     TIMEOUT));
+  }
+
+  /**
+   * A room the account may not read, or one the server does not know, has no
+   * member; a rejected token and a server error are errors.
+   */
+  @Test
+  void getRoomMembershipsErrors() throws Exception {
+    HttpResponse response = mock(HttpResponse.class);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any())).thenReturn(response);
+
+    for (int status : new int[] { 403, 404 }) {
+      when(response.statusCode()).thenReturn(status);
+      assertTrue(matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT).isEmpty());
+    }
+    when(response.statusCode()).thenReturn(401);
+    assertThrows(MatrixUnauthorizedException.class,
+                 () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT));
+    when(response.statusCode()).thenReturn(500);
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT));
   }
 
   /**

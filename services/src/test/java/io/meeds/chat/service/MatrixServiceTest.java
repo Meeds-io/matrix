@@ -64,11 +64,15 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.exoplatform.services.cache.ExoCache;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -363,6 +367,136 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertNotNull(createdRoom);
     assertNotEquals(0, createdRoom.getId());
     assertEquals(directMessagingRoom.getRoomId(), createdRoom.getRoomId());
+  }
+
+  /**
+   * A participant records the room only when the chat server shows it, read with
+   * their own token, as a room they are joined to, the other one joined or
+   * invited to, and no one else joined, invited or knocking. A room already in
+   * use is not recorded again.
+   */
+  @Test
+  void createDirectMessagingRoomRecordsOnlyARoomOfTheTwo() throws Exception {
+    setMatrixId("ghost", "ghost");
+    setMatrixId("mary", "mary");
+    String ghost = "@ghost:matrix.exo.tn";
+    String mary = "@mary:matrix.exo.tn";
+    String john = "@john:matrix.exo.tn";
+    String roomId = "!roomOfTheTwo:matrix.exo.tn";
+    Room dm = new Room();
+    dm.setRoomId(roomId);
+    dm.setFirstParticipant("mary");
+    dm.setSecondParticipant("ghost");
+    ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
+    // the access token is the JWT it was asked with, to tell whose it is
+    when(matrixHttpClient.getAccessToken(anyString(), any(Duration.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+    List<Map<String, String>> refused = List.of(Map.of(),
+                                                Map.of(mary, "join"),
+                                                Map.of(ghost, "invite", mary, "join"),
+                                                Map.of(ghost, "leave", mary, "join"),
+                                                Map.of(ghost, "join"),
+                                                Map.of(ghost, "join", mary, "leave"),
+                                                Map.of(ghost, "join", mary, "join", john, "join"),
+                                                Map.of(ghost, "join", mary, "join", john, "invite"),
+                                                Map.of(ghost, "join", mary, "invite", john, "knock"));
+    for (Map<String, String> memberships : refused) {
+      when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Duration.class))).thenReturn(memberships);
+      assertThrows(IllegalAccessException.class,
+                   () -> matrixService.createDirectMessagingRoom(dm, "ghost"),
+                   memberships.toString());
+    }
+    when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Duration.class))).thenThrow(new HttpTimeoutException("timed out"));
+    assertThrows(HttpTimeoutException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"));
+    assertNull(matrixService.getDirectMessagingRoom("mary", "ghost"));
+
+    doReturn(Map.of(ghost, "join", mary, "invite", john, "leave")).when(matrixHttpClient)
+                                                                   .getRoomMemberships(eq(roomId),
+                                                                                       anyString(),
+                                                                                       any(Duration.class));
+    try {
+      assertEquals(roomId, matrixService.createDirectMessagingRoom(dm, "ghost").getRoomId());
+      ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
+      verify(matrixHttpClient, atLeastOnce()).getRoomMemberships(eq(roomId), token.capture(), any(Duration.class));
+      String claims = new String(Base64.getUrlDecoder().decode(token.getValue().split("\\.")[1]), StandardCharsets.UTF_8);
+      assertTrue(claims.contains("\"sub\":\"ghost\""), claims);
+
+      // the same room, or another room of the two, is not recorded again, and the
+      // chat server is asked nothing about it
+      ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
+      clearInvocations(matrixHttpClient);
+      assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"));
+      Room anotherRoom = new Room();
+      anotherRoom.setRoomId("!anotherRoomOfTheTwo:matrix.exo.tn");
+      anotherRoom.setFirstParticipant("mary");
+      anotherRoom.setSecondParticipant("ghost");
+      assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(anotherRoom, "ghost"));
+      verify(matrixHttpClient, never()).getAccessToken(anyString(), any(Duration.class));
+      verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Duration.class));
+
+      // nor is a room already in use
+      Room roomInUse = new Room();
+      roomInUse.setRoomId("!roomOfTheTw:matrix.exo.tn");
+      roomInUse.setFirstParticipant("ghost");
+      roomInUse.setSecondParticipant("john");
+      assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(roomInUse));
+    } finally {
+      matrixService.deleteRoom(roomId);
+    }
+  }
+
+  /**
+   * A user who is not in a room records nothing.
+   */
+  @Test
+  void createDirectMessagingRoomRefusesARoomTheUserIsNotIn() throws Exception {
+    setMatrixId("ghost", "ghost");
+    setMatrixId("mary", "mary");
+    matrixService.linkSpaceToMatrixRoom(987654361L, "!roomNotJoined", RoomStatus.ENABLED);
+    ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
+    clearInvocations(matrixHttpClient);
+    when(matrixHttpClient.getAccessToken(anyString(), any(Duration.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    // the chat server lists no member to a user who is not in the room
+    when(matrixHttpClient.getRoomMemberships(anyString(), anyString(), any(Duration.class))).thenReturn(Map.of());
+    try {
+      for (String roomId : List.of("!roomNotJoined:matrix.exo.tn", "!roomNot:matrix.exo.tn", "!noSuchRoom:matrix.exo.tn")) {
+        Room dm = new Room();
+        dm.setRoomId(roomId);
+        dm.setFirstParticipant("ghost");
+        dm.setSecondParticipant("mary");
+        assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"), roomId);
+      }
+      verify(matrixHttpClient, times(3)).getRoomMemberships(anyString(), anyString(), any(Duration.class));
+      assertNull(matrixService.getDirectMessagingRoom("mary", "ghost"));
+    } finally {
+      matrixService.deleteRoom("!roomNotJoined");
+    }
+  }
+
+  /**
+   * A participant without a chat account records nothing, and the chat server is
+   * not asked.
+   */
+  @Test
+  void createDirectMessagingRoomRefusesAUserWithoutAChatAccount() throws Exception {
+    setMatrixId("ghost", "ghost");
+    Identity jame = identityManager.getOrCreateUserIdentity("jame");
+    matrixIdsToRestore.putIfAbsent("jame", jame.getProfile().getProperty(USER_MATRIX_ID));
+    jame.getProfile().getProperties().remove(USER_MATRIX_ID);
+    identityManager.updateProfile(jame.getProfile());
+    Room dm = new Room();
+    dm.setRoomId("!withoutAccount:matrix.exo.tn");
+    dm.setFirstParticipant("ghost");
+    dm.setSecondParticipant("jame");
+
+    assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"));
+    assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(dm, "jame"));
+    Room unknownUser = new Room();
+    unknownUser.setRoomId("!withoutAccount:matrix.exo.tn");
+    unknownUser.setFirstParticipant("ghost");
+    unknownUser.setSecondParticipant("nobodyHere");
+    assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(unknownUser, "ghost"));
+    verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Duration.class));
   }
 
   @Test

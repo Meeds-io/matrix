@@ -107,6 +107,11 @@ public class MatrixService {
 
   public static final String             CHAT_APPLICATION_ID       = "chat";
 
+  /** The time the chat server has to answer the members of a room. */
+  private static final Duration          ROOM_MEMBERS_TIMEOUT      = Duration.ofSeconds(10);
+
+  private static final String            NOT_THE_ROOM_OF_THE_TWO   = "The room is not a direct messaging room of these two users";
+
   @Autowired
   private MatrixRoomStorage              matrixRoomStorage;
 
@@ -727,7 +732,8 @@ public class MatrixService {
    * @param directMessagingRoom the Object representation of a one to one room
    * @return the created Room
    * @throws ObjectAlreadyExistsException in case a room between the same users is
-   *           already created
+   *           already created, or this room is already recorded
+   *           ({@link #isRoomIdInUse(String)})
    */
   public Room createDirectMessagingRoom(Room directMessagingRoom) throws ObjectAlreadyExistsException {
     String firstParticipant = directMessagingRoom.getFirstParticipant();
@@ -739,15 +745,69 @@ public class MatrixService {
         || identityManager.getOrCreateUserIdentity(directMessagingRoom.getSecondParticipant()) == null) {
       throw new IllegalArgumentException("The ids of the room participants should be valid user identity ids");
     }
-    Room matrixRoom = matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant);
-    if (matrixRoom == null) {
-      return matrixRoomStorage.saveDirectMessagingRoom(directMessagingRoom.getFirstParticipant(),
-                                                       directMessagingRoom.getSecondParticipant(),
-                                                       directMessagingRoom.getRoomId());
-    } else {
+    if (isRoomIdInUse(directMessagingRoom.getRoomId())) {
+      throw new ObjectAlreadyExistsException("This room id is already in use");
+    }
+    checkPairNotRecorded(directMessagingRoom);
+    return matrixRoomStorage.saveDirectMessagingRoom(firstParticipant, secondParticipant, directMessagingRoom.getRoomId());
+  }
+
+  private void checkPairNotRecorded(Room directMessagingRoom) throws ObjectAlreadyExistsException {
+    String firstParticipant = directMessagingRoom.getFirstParticipant();
+    String secondParticipant = directMessagingRoom.getSecondParticipant();
+    if (matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant) != null) {
       throw new ObjectAlreadyExistsException("A direct messaging room is already created for the users %s and %s".formatted(firstParticipant,
                                                                                                                             secondParticipant));
     }
+  }
+
+  /**
+   * Records the direct messaging room of two users for one of them, once the
+   * chat server shows, read as that user, a room they are joined to, the other
+   * one is joined or invited to, and no one else is joined, invited or knocking.
+   *
+   * @param directMessagingRoom the room to record, with its two participants
+   * @param userName the participant who records it
+   * @return the recorded room
+   * @throws IllegalAccessException when the members of the room are not those
+   *           two, or one of them has no chat account
+   * @throws ObjectAlreadyExistsException when the room, or a room between the
+   *           two, is already recorded
+   * @throws Exception any failure to read the members on the chat server
+   */
+  public Room createDirectMessagingRoom(Room directMessagingRoom, String userName) throws Exception { // NOSONAR
+    String otherUserName = userName.equals(directMessagingRoom.getFirstParticipant()) ? directMessagingRoom.getSecondParticipant()
+                                                                                      : directMessagingRoom.getFirstParticipant();
+    String userMatrixId = getMatrixIdForUser(userName);
+    String otherMatrixId = identityManager.getOrCreateUserIdentity(otherUserName) == null ? null
+                                                                                          : getMatrixIdForUser(otherUserName);
+    if (StringUtils.isBlank(userMatrixId) || StringUtils.isBlank(otherMatrixId)) {
+      throw new IllegalAccessException(NOT_THE_ROOM_OF_THE_TWO);
+    }
+    // the pair is checked before the sign-in to the chat server and again before
+    // the save, the room id once the chat server has shown the members
+    checkPairNotRecorded(directMessagingRoom);
+    Map<String, String> memberships =
+                                    callAsUserOrThrow(userName,
+                                                      ROOM_MEMBERS_TIMEOUT,
+                                                      accessToken -> matrixHttpClient.getRoomMemberships(directMessagingRoom.getRoomId(),
+                                                                                                         accessToken,
+                                                                                                         ROOM_MEMBERS_TIMEOUT));
+    if (!isRoomOfTheTwo(memberships, getUserFullMatrixID(userMatrixId), getUserFullMatrixID(otherMatrixId))) {
+      throw new IllegalAccessException(NOT_THE_ROOM_OF_THE_TWO);
+    }
+    return createDirectMessagingRoom(directMessagingRoom);
+  }
+
+  private static boolean isRoomOfTheTwo(Map<String, String> memberships, String userId, String otherUserId) {
+    String otherMembership = memberships.get(otherUserId);
+    return "join".equals(memberships.get(userId))
+        && ("join".equals(otherMembership) || "invite".equals(otherMembership))
+        && memberships.entrySet()
+                      .stream()
+                      .filter(member -> !member.getKey().equals(userId) && !member.getKey().equals(otherUserId))
+                      .noneMatch(member -> "join".equals(member.getValue()) || "invite".equals(member.getValue())
+                          || "knock".equals(member.getValue()));
   }
 
   /**

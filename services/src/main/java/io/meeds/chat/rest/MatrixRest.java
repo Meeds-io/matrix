@@ -96,6 +96,8 @@ public class MatrixRest implements ResourceContainer {
   /** The answer to a user who cannot access the chat of a space. */
   private static final String          SPACE_ACCESS_REFUSED    = "Not allowed to access the chat of this space";
 
+  private static final String          ROOM_NOT_RECORDED       = "The direct messaging room could not be recorded";
+
   @Autowired
   private SpaceService                 spaceService;
 
@@ -193,8 +195,10 @@ public class MatrixRest implements ResourceContainer {
   @Operation(summary = "Gets or creates the Matrix room for the direct messaging", method = "POST", description = "Gets or creates the Matrix room for the direct messaging")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
-      @ApiResponse(responseCode = "403", description = "Private rooms are deactivated"),
-      @ApiResponse(responseCode = "500", description = "Internal server error") })
+      @ApiResponse(responseCode = "403", description = "Private rooms are deactivated, the caller is not one of the participants, or the room is not the direct messaging room of the two"),
+      @ApiResponse(responseCode = "409", description = "The room, or a room between the two participants, is already recorded"),
+      @ApiResponse(responseCode = "500", description = "Internal server error"),
+      @ApiResponse(responseCode = "503", description = "The room could not be checked on the chat server") })
   public RoomEntity createDirectMessagingRoom(HttpServletRequest request,
                                               @RequestBody(description = "Matrix object to create", required = true)
                                               @org.springframework.web.bind.annotation.RequestBody
@@ -202,14 +206,34 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isBlank(room.getFirstParticipant()) || StringUtils.isBlank(room.getSecondParticipant())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the ids of the participants should not be null");
     }
+    if (StringUtils.isBlank(room.getRoomId())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the id of the room should not be null");
+    }
+    room.setFirstParticipant(storedUserName(room.getFirstParticipant()));
+    room.setSecondParticipant(storedUserName(room.getSecondParticipant()));
+    String currentUserName = request.getRemoteUser();
+    if (!StringUtils.equals(currentUserName, room.getFirstParticipant())
+        && !StringUtils.equals(currentUserName, room.getSecondParticipant())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can record a direct messaging room");
+    }
+    if (room.getFirstParticipant().equals(room.getSecondParticipant())) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the participants should be two different users");
+    }
     if (!this.matrixService.loadChatSettings().isPrivateRoomsEnabled()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chat private rooms are deactivated in the system");
     }
     try {
-      String currentUserName = request.getRemoteUser();
-      return buildRoomEntityFromRoom(matrixService.createDirectMessagingRoom(room), currentUserName);
+      return buildRoomEntityFromRoom(matrixService.createDirectMessagingRoom(room, currentUserName), currentUserName);
     } catch (ObjectAlreadyExistsException objectAlreadyExists) {
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, objectAlreadyExists.getMessage());
+      throw new ResponseStatusException(HttpStatus.CONFLICT, objectAlreadyExists.getMessage());
+    } catch (IllegalAccessException e) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ROOM_NOT_RECORDED);
+    } catch (Exception e) {
+      LOG.warn("Could not record a direct messaging room", e);
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ROOM_NOT_RECORDED);
     }
   }
 
@@ -773,6 +797,16 @@ public class MatrixRest implements ResourceContainer {
   }
 
   /**
+   * @param userName a user name, in any case the user directory accepts
+   * @return the user name as the platform stores it, the given one when no user
+   *         has it
+   */
+  private String storedUserName(String userName) {
+    Identity identity = identityManager.getOrCreateUserIdentity(userName);
+    return identity == null ? userName : identity.getRemoteId();
+  }
+
+  /**
    * Makes no cache keep an answer that depends on the user who asks, whatever
    * its status.
    *
@@ -923,7 +957,7 @@ public class MatrixRest implements ResourceContainer {
     List<RoomEntity> processedRooms = new ArrayList<>();
     for (int index = 0; index < roomList.getRooms().size(); index++) {
       RoomEntity room = roomList.getRooms().get(index);
-      Room matrixRoom = findRecordedRoom(room.getId());
+      Room matrixRoom = matrixService.getById(room.getId(), true);
       // the list holds the rooms the user can access
       if (matrixRoom == null || !matrixService.canAccess(matrixRoom, currentUserName)) {
         // the unread messages of a room left out of the list are not counted
@@ -965,14 +999,7 @@ public class MatrixRest implements ResourceContainer {
   }
 
   private RoomEntity updateRoomEntity(RoomEntity room, String currentUserName) {
-    return updateRoomEntity(room, findRecordedRoom(room.getId()), currentUserName);
-  }
-
-  private Room findRecordedRoom(String roomId) {
-    if (roomId.contains(":")) {
-      roomId = roomId.substring(0, roomId.indexOf(":"));// remove server part
-    }
-    return matrixService.getById(roomId, true);
+    return updateRoomEntity(room, matrixService.getById(room.getId(), true), currentUserName);
   }
 
   private RoomEntity updateRoomEntity(RoomEntity room, Room matrixRoom, String currentUserName) {

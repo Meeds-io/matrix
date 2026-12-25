@@ -191,6 +191,20 @@ jwt_config:
 > like `openssl rand -hex 32` (64 ASCII characters → 64 bytes, well above
 > the minimum) rather than a short hand-picked string.
 
+**Sign-in limits** — the platform signs all its users in to Synapse from one
+address, its own, and its sign-ins of a user count on that user's account,
+together with the user's own. Raise both limits of sign-ins:
+
+```yaml
+rc_login:
+  address:
+    per_second: 20
+    burst_count: 100
+  account:
+    per_second: 1
+    burst_count: 10
+```
+
 **Reverse proxy awareness** — since Synapse sits behind nginx (Step 3),
 confirm the `client` listener has `x_forwarded: true`:
 

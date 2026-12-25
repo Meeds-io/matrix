@@ -53,10 +53,12 @@ import java.util.Date;
 import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
+import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.skyscreamer.jsonassert.JSONAssert;
@@ -106,6 +108,8 @@ import io.meeds.chat.model.Room;
 import io.meeds.chat.service.ChatNotificationService;
 import io.meeds.chat.service.MatrixService;
 import io.meeds.chat.service.MatrixSynchronizationService;
+import io.meeds.chat.service.utils.MatrixException;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.chat.service.model.LastMessage;
 import io.meeds.chat.service.model.Member;
@@ -234,11 +238,11 @@ class MatrixRestTest {
     room3.setSpaceId(3L);
     room3.setStatus(RoomStatus.ENABLED.name());
 
-    when(matrixService.getById("!testRoom1", true)).thenReturn(room1);
+    when(matrixService.getById("!testRoom1:matrix.meeds.tn", true)).thenReturn(room1);
     when(matrixService.getById("!testRoom1")).thenReturn(room1);
-    when(matrixService.getById("!testRoom2", true)).thenReturn(room2);
+    when(matrixService.getById("!testRoom2:matrix.meeds.tn", true)).thenReturn(room2);
     when(matrixService.getById("!testRoom2")).thenReturn(room2);
-    when(matrixService.getById("!testRoom3", true)).thenReturn(room3);
+    when(matrixService.getById("!testRoom3:matrix.meeds.tn", true)).thenReturn(room3);
     when(matrixService.getById("!testRoom3")).thenReturn(room3);
     Space space1 = new Space();
     space1.setDisplayName("Space of Heroes 1");
@@ -268,7 +272,7 @@ class MatrixRestTest {
     privateRoom1.setSecondParticipant("user2");
     privateRoom1.setStatus(RoomStatus.ENABLED.name());
     createUserIdentity("user2");
-    when(matrixService.getById("!testRoom4", true)).thenReturn(privateRoom1);
+    when(matrixService.getById("!testRoom4:matrix.meeds.tn", true)).thenReturn(privateRoom1);
     when(matrixService.getById("!testRoom4")).thenReturn(privateRoom1);
 
     RoomList roomsList = new RoomList();
@@ -318,8 +322,8 @@ class MatrixRestTest {
     refusedRoom.setRoomId("!testRoom2:matrix.meeds.tn");
     refusedRoom.setSpaceId(2L);
     refusedRoom.setStatus(RoomStatus.ENABLED.name());
-    when(matrixService.getById("!testRoom1", true)).thenReturn(accessibleRoom);
-    when(matrixService.getById("!testRoom2", true)).thenReturn(refusedRoom);
+    when(matrixService.getById("!testRoom1:matrix.meeds.tn", true)).thenReturn(accessibleRoom);
+    when(matrixService.getById("!testRoom2:matrix.meeds.tn", true)).thenReturn(refusedRoom);
     when(matrixService.canAccess(accessibleRoom, SIMPLE_USER)).thenReturn(true);
     when(matrixService.canAccess(refusedRoom, SIMPLE_USER)).thenReturn(false);
     Space space = new Space();
@@ -416,6 +420,7 @@ class MatrixRestTest {
     spaceRoom.setSpaceId(1L);
     spaceRoom.setStatus(RoomStatus.ENABLED.name());
     when(matrixService.getById("!searchRoom1", true)).thenReturn(spaceRoom);
+    when(matrixService.getById("!searchRoom1:matrix.meeds.tn", true)).thenReturn(spaceRoom);
     when(matrixService.getRoomBySpaceId(1L)).thenReturn(spaceRoom);
     when(matrixService.getById("!orphanRoom", true)).thenReturn(null);
     Space space = new Space();
@@ -492,7 +497,7 @@ class MatrixRestTest {
     accessibleRoom.setRoomId(accessibleRoomId);
     accessibleRoom.setSpaceId(1L);
     when(matrixService.getById(accessibleRoomId)).thenReturn(accessibleRoom);
-    when(matrixService.getById("!accessibleRoom", true)).thenReturn(accessibleRoom);
+    when(matrixService.getById(accessibleRoomId, true)).thenReturn(accessibleRoom);
     when(matrixService.canAccess(accessibleRoom, SIMPLE_USER)).thenReturn(true);
 
     mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser()).param("roomId", unknownRoomId))
@@ -526,7 +531,7 @@ class MatrixRestTest {
       room.setRoomId(storedRoomId);
       room.setSpaceId(1L);
       when(matrixService.getById(storedRoomId)).thenReturn(room);
-      when(matrixService.getById(storedRoomId, true)).thenReturn(room);
+      when(matrixService.getById(MatrixRoomIdUtils.toFullRoomId(storedRoomId), true)).thenReturn(room);
     }
 
     mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser()).param("roomId", roomV12Id))
@@ -583,6 +588,97 @@ class MatrixRestTest {
              .andExpect(status().reason("Only a participant can get a direct messaging room"));
     }
     verify(matrixService, never()).getDirectMessagingRoom(anyString(), anyString());
+  }
+
+  /**
+   * A private chat room is recorded for a participant only, between two
+   * different users, with a room id: the service then checks the room on the
+   * chat server and refuses it, or the platform already records it.
+   */
+  @Test
+  void createDirectMessagingRoom() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    Room room = new Room();
+    room.setRoomId("!dm:matrix.meeds.tn");
+    room.setFirstParticipant(SIMPLE_USER);
+    room.setSecondParticipant("userTwo");
+    Room createdRoom = new Room();
+    createdRoom.setRoomId(room.getRoomId());
+    createdRoom.setFirstParticipant(SIMPLE_USER);
+    createdRoom.setSecondParticipant("userTwo");
+    createdRoom.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER))).thenReturn(createdRoom);
+    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenReturn(createdRoom);
+    createUserIdentity("userTwo");
+
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isOk());
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", "userTwo", SIMPLE_USER).andExpect(status().isOk());
+    verify(matrixService, times(2)).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+
+    createDirectMessagingRoom(" ", SIMPLE_USER, "userTwo").andExpect(status().isBadRequest());
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, " ").andExpect(status().isBadRequest());
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, SIMPLE_USER).andExpect(status().isBadRequest());
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", "userOne", "userTwo")
+                                                                          .andExpect(status().isForbidden())
+                                                                          .andExpect(status().reason("Only a participant can record a direct messaging room"));
+    verify(matrixService, times(2)).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+
+    doThrow(new IllegalAccessException("The room is not a direct messaging room of these two users")).when(matrixService)
+                                                                                                    .createDirectMessagingRoom(any(Room.class),
+                                                                                                                               eq(SIMPLE_USER));
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo")
+                                                                            .andExpect(status().isForbidden())
+                                                                            .andExpect(status().reason("The room is not a direct messaging room of these two users"));
+    doThrow(new ObjectAlreadyExistsException("already recorded")).when(matrixService)
+                                                                 .createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isConflict());
+    doThrow(new MatrixException("unavailable")).when(matrixService)
+                                               .createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isServiceUnavailable());
+
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, false, true, List.of()));
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isForbidden());
+  }
+
+  /**
+   * The two names of a recorded room are the ones the platform stores, whatever
+   * the case of the request.
+   */
+  @Test
+  void createDirectMessagingRoomRecordsTheStoredUserNames() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    createUserIdentity(SIMPLE_USER);
+    createUserIdentity("userTwo");
+    Identity userTwo = identityManager.getOrCreateUserIdentity("userTwo");
+    Identity user = identityManager.getOrCreateUserIdentity(SIMPLE_USER);
+    when(identityManager.getOrCreateUserIdentity("USERTWO")).thenReturn(userTwo);
+    when(identityManager.getOrCreateUserIdentity("USER")).thenReturn(user);
+    Room createdRoom = new Room();
+    createdRoom.setRoomId("!dm:matrix.meeds.tn");
+    createdRoom.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER))).thenReturn(createdRoom);
+    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenReturn(createdRoom);
+
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", "USER", "USERTWO").andExpect(status().isOk());
+    ArgumentCaptor<Room> recorded = ArgumentCaptor.forClass(Room.class);
+    verify(matrixService).createDirectMessagingRoom(recorded.capture(), eq(SIMPLE_USER));
+    assertEquals(SIMPLE_USER, recorded.getValue().getFirstParticipant());
+    assertEquals("userTwo", recorded.getValue().getSecondParticipant());
+
+    // one user under two cases is not two users
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "USER").andExpect(status().isBadRequest());
+  }
+
+  private ResultActions createDirectMessagingRoom(String roomId,
+                                                  String firstParticipant,
+                                                  String secondParticipant) throws Exception {
+    Room room = new Room();
+    room.setRoomId(roomId);
+    room.setFirstParticipant(firstParticipant);
+    room.setSecondParticipant(secondParticipant);
+    return mockMvc.perform(post(REST_PATH).with(simpleUser())
+                                          .contentType(MediaType.APPLICATION_JSON)
+                                          .content(asJsonString(room)));
   }
 
   @Test
@@ -1441,7 +1537,7 @@ class MatrixRestTest {
     room.setRoomId("!spaceRoom:matrix.meeds.tn");
     room.setSpaceId(1L);
     room.setStatus(RoomStatus.ENABLED.name());
-    when(matrixService.getById("!spaceRoom", true)).thenReturn(room);
+    when(matrixService.getById("!spaceRoom:matrix.meeds.tn", true)).thenReturn(room);
 
     // no space of that number
     when(spaceService.canViewSpace(null, SIMPLE_USER)).thenReturn(true);
