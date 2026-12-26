@@ -56,6 +56,7 @@ import org.exoplatform.component.test.KernelBootstrap;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
+import org.exoplatform.services.user.UserStateService;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.identity.model.Profile;
 import org.exoplatform.social.core.identity.provider.SpaceIdentityProvider;
@@ -129,6 +130,10 @@ public class MatrixBaseTest extends AbstractSpringTest {
   /** Mocked so that no Spring test starts the turn thread; its own unit test covers it. */
   @MockitoBean
   public MatrixAgentPusherService agentPusherService;
+
+  /** Mocked because the test containers register no user state service. */
+  @MockitoBean
+  public UserStateService        userStateServiceBean;
 
   private static KernelBootstrap bootstrap;
 

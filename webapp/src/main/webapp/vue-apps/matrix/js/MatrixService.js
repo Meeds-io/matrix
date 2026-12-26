@@ -1003,6 +1003,73 @@ export function getByRoomId(roomId) {
   });
 }
 
+// how many users one presence request asks at most: the server refuses more
+const PRESENCE_MAX_NAMES = 100;
+// the request has to stay within the header size a server accepts
+const PRESENCE_MAX_QUERY_LENGTH = 4000;
+// the presences asked for and not requested yet, by user name
+let pendingPresences = new Map();
+
+/**
+ * Reads the presence of a user. The users asked at the same moment are read
+ * with one request, a name once.
+ *
+ * @param {String} userName name of the user
+ * @returns {Promise<String>} the presence status of the user
+ */
+export function getUserPresence(userName) {
+  if (!pendingPresences.size) {
+    setTimeout(requestPendingPresences, 0);
+  }
+  let pending = pendingPresences.get(userName);
+  if (!pending) {
+    pending = {};
+    pending.promise = new Promise((resolve, reject) => {
+      pending.resolve = resolve;
+      pending.reject = reject;
+    });
+    pendingPresences.set(userName, pending);
+  }
+  return pending.promise;
+}
+
+function requestPendingPresences() {
+  const pendings = pendingPresences;
+  // nothing is kept: a name asked again later is read again
+  pendingPresences = new Map();
+  let asked = [];
+  let query = '';
+  pendings.forEach((pending, userName) => {
+    const parameter = new URLSearchParams({userNames: userName}).toString();
+    const isFull = asked.length === PRESENCE_MAX_NAMES
+      || `${query}&${parameter}`.length > PRESENCE_MAX_QUERY_LENGTH;
+    if (asked.length && isFull) {
+      requestPresences(asked, query);
+      asked = [];
+      query = '';
+    }
+    asked.push([userName, pending]);
+    query = query ? `${query}&${parameter}` : parameter;
+  });
+  requestPresences(asked, query);
+}
+
+function requestPresences(asked, query) {
+  fetch(`/matrix/rest/presences?${query}`, {
+    method: 'GET',
+    credentials: 'include',
+  }).then(resp => {
+    if (!resp?.ok) {
+      throw new Error('Error while reading the presence of users');
+    }
+    return resp.json();
+  }).then(presences => asked.forEach(([userName, pending]) => pending.resolve(presences[userName])))
+    .catch(error => {
+      console.error('Failed to read the presence of users:', error);
+      asked.forEach(([, pending]) => pending.reject(error));
+    });
+}
+
 export function getUserByMatrixId(userIdOnMatrix, room) {
   if (!userIdOnMatrix || !room) {
     return Promise.resolve(null);

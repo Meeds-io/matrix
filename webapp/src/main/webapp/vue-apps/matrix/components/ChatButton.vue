@@ -111,6 +111,8 @@ export default {
     seenEventIds: new Map(),
     userName: eXo?.env?.portal.userName,
     presenceInterval: null,
+    // the day of the last round: a row shows the hour of a message of the day, else its date
+    roundDay: new Date().toDateString(),
     isPresencePollingOwner: false,
     presencePollingKey: 'presence_polling_owner',
     messageToDelete: null,
@@ -128,7 +130,10 @@ export default {
   }),
   created() {
     this.tryBecomePresencePollingOwner();
-    this.getUserStatus();
+    // the tab which polls has already read it in its first round
+    if (!this.isPresencePollingOwner) {
+      this.getUserStatus();
+    }
     this.scheduleSeenEventsCleanup();
     this.setupBroadcastChannelListener();
     const lastLoginOnMatrix = localStorage.getItem('matrix_last_login');
@@ -440,9 +445,10 @@ export default {
       });
     },
     getUserStatus() {
+      // asked to the portal: this request also keeps the session of a page left open
       return this.$userStateService.getUserStatus(this.userName).then(data => {
         this.presence = data?.status;
-      });
+      }).catch(error => console.error('Failed to read the presence of the current user:', error));
     },
     tryBecomePresencePollingOwner() {
       const now = Date.now();
@@ -476,19 +482,35 @@ export default {
     async refreshUserStatus() {
       this.getUserStatus();
       if (this.rooms?.length) {
-        this.rooms = await Promise.all(
-          this.rooms.map(async room => {
-            if (room.directChat && room.dmMemberId) {
-              const userData = await this.$userStateService.getUserStatus(room.dmMemberId);
-              this.$root.channel.postMessage({
-                type: 'user-status-updated',
-                payload: {userId: room.dmMemberId, status: userData?.status}
-              });
-              return {...room, presence: userData?.status};
-            }
+        // the statuses are read first, then set on the list as it is once
+        // they arrive: a room added or updated meanwhile is kept
+        const memberIds = [...new Set(this.rooms
+          .filter(room => room.directChat && room.dmMemberId)
+          .map(room => room.dmMemberId))];
+        const reads = await Promise.allSettled(memberIds.map(async memberId => {
+          const status = await this.$matrixService.getUserPresence(memberId);
+          this.$root.channel.postMessage({
+            type: 'user-status-updated',
+            payload: {userId: memberId, status}
+          });
+          return [memberId, status];
+        }));
+        // a contact whose read failed keeps the presence it has
+        const statuses = new Map(reads.filter(read => read.status === 'fulfilled').map(read => read.value));
+        // on a new day, each direct chat is drawn again, for the date of its row
+        const today = new Date().toDateString();
+        const isNewDay = today !== this.roundDay;
+        this.roundDay = today;
+        const rooms = this.rooms.map(room => {
+          if (!room.directChat || !room.dmMemberId) {
             return room;
-          })
-        );
+          }
+          const presence = statuses.has(room.dmMemberId) ? statuses.get(room.dmMemberId) : room.presence;
+          return isNewDay || presence !== room.presence ? {...room, presence} : room;
+        });
+        if (rooms.some((room, index) => room !== this.rooms[index])) {
+          this.rooms = rooms;
+        }
       }
     },
     handleCurrentUserStatusUpdated({detail: {userId, status}}) {
