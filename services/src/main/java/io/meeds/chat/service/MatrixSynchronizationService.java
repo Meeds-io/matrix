@@ -18,11 +18,16 @@
  */
 package io.meeds.chat.service;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import io.meeds.chat.model.Room;
 import org.apache.commons.lang3.StringUtils;
+import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.container.ExoContainerContext;
@@ -31,8 +36,12 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
+import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.identity.model.Profile;
+import org.exoplatform.social.core.identity.provider.OrganizationIdentityProvider;
+import org.exoplatform.social.core.jpa.search.ExtendProfileFilter;
+import org.exoplatform.social.core.jpa.storage.RDBMSIdentityStorageImpl;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.SpaceFilter;
 import org.exoplatform.social.core.space.model.Space;
@@ -60,6 +69,12 @@ public class MatrixSynchronizationService {
 
   private static final int    LOADED_USERS_COUNT = 50;
 
+  /** How many identity ids a page of the closing of the accounts covers. */
+  private static final int    IDENTITY_IDS_PAGE  = 100;
+
+  /** How many pages in a row may hold no user before the closing gives up. */
+  private static final int    MAX_EMPTY_PAGES    = 1000;
+
   /**
    * Creates the synchronization service.
    *
@@ -79,6 +94,149 @@ public class MatrixSynchronizationService {
     this.identityManager = identityManager;
     this.organizationService = organizationService;
     this.agentPusherService = agentPusherService;
+  }
+
+  /**
+   * Closes the chat accounts of the users who are deleted or disabled. Every
+   * user is tried, one call each, once all the users are read: an account whose
+   * id is an enabled user's is kept.
+   *
+   * @throws IllegalStateException when the chat server didn't confirm every
+   *           closing, or the step didn't go through every user
+   */
+  public void closeAccountsOfDeletedAndDisabledUsers() {
+    closeAccountsOfDeletedAndDisabledUsers(IDENTITY_IDS_PAGE);
+  }
+
+  void closeAccountsOfDeletedAndDisabledUsers(int pageSize) {
+    LOG.info("Start:: close the chat accounts of the deleted and disabled users");
+    Set<String> enabledUserIds = new HashSet<>();
+    List<String> deletedOrDisabledUsers = new ArrayList<>();
+    int failures = 0;
+    // counted once, so that users who arrive meanwhile don't move the end
+    int userIdentities = countUserIdentities();
+    int readIdentities = 0;
+    int emptyPages = 0;
+    long firstId = 1;
+    Identity[] identities;
+    do {
+      identities = loadUserIdentities(LongStream.range(firstId, firstId + pageSize).boxed().toList());
+      for (Identity identity : identities) {
+        String userName = identity.getRemoteId();
+        try {
+          if (!identity.isDeleted() && identity.isEnable() || isEnabledUser(userName)) {
+            enabledUserIds.add(matrixService.deriveMatrixUserName(userName));
+          } else {
+            deletedOrDisabledUsers.add(userName);
+          }
+        } catch (Exception e) {
+          failures++;
+          LOG.error("Could not close the chat account of the user {}", userName, e);
+        }
+      }
+      // the caller's request holds what a page has read until it is restarted
+      RequestLifeCycle.restartTransaction();
+      readIdentities += identities.length;
+      emptyPages = identities.length == 0 ? emptyPages + 1 : 0;
+      if (emptyPages > MAX_EMPTY_PAGES) {
+        throw new IllegalStateException("Not every user was read, the step runs again at the next start");
+      }
+      firstId += pageSize;
+      // ids have gaps: an empty page ends the run once every identity is read
+    } while (identities.length > 0 || readIdentities < userIdentities);
+    int closedAccounts = 0;
+    for (String userName : deletedOrDisabledUsers) {
+      String account = null;
+      try {
+        account = findAccountStillToClose(userName, enabledUserIds);
+      } catch (Exception e) {
+        failures++;
+        LOG.error("Could not close the chat account of the user {}", userName, e);
+      }
+      if (account != null) {
+        if (!matrixService.isServiceAvailable()) {
+          throw new IllegalStateException("The chat server is not available, the step runs again at the next start");
+        }
+        if (closeAccount(userName, account)) {
+          closedAccounts++;
+        } else {
+          failures++;
+        }
+        if (Thread.currentThread().isInterrupted()) {
+          throw new IllegalStateException("Interrupted while closing chat accounts, the step runs again at the next start");
+        }
+      }
+      RequestLifeCycle.restartTransaction();
+    }
+    LOG.info("Summary :: {} chat accounts of deleted and disabled users closed, {} failures", closedAccounts, failures);
+    if (failures > 0) {
+      throw new IllegalStateException("%s failures while closing chat accounts, the step runs again at the next start".formatted(failures));
+    }
+  }
+
+  /**
+   * Reads again, at the turn of a user listed as deleted or disabled, whether
+   * the user is enabled: the account of a user re-enabled meanwhile is kept, as
+   * is one whose id is an enabled user's.
+   */
+  private String findAccountStillToClose(String userName, Set<String> enabledUserIds) throws Exception { // NOSONAR
+    if (isEnabledUser(userName)) {
+      return null;
+    }
+    String account = matrixService.findAccountToClose(userName);
+    if (account != null && enabledUserIds.contains(matrixService.deriveMatrixUserName(userName))) {
+      LOG.warn("The chat account of the user {} is kept: its id is an enabled user's", userName);
+      return null;
+    }
+    return account;
+  }
+
+  private boolean isEnabledUser(String userName) throws Exception { // NOSONAR
+    User user = organizationService.getUserHandler().findUserByName(userName, UserStatus.ANY);
+    return user != null && user.isEnabled();
+  }
+
+  private boolean closeAccount(String userName, String account) {
+    try {
+      if (matrixService.disableAccount(account)) {
+        return true;
+      }
+      LOG.error("Could not close the chat account of the user {}", userName);
+    } catch (InterruptedException ie) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while closing the chat accounts", ie);
+    } catch (Exception e) {
+      LOG.error("Could not close the chat account of the user {}", userName, e);
+    }
+    return false;
+  }
+
+  /** The user identities of the given ids, the deleted and disabled ones included. */
+  private Identity[] loadUserIdentities(List<Long> identityIds) {
+    try {
+      return listUserIdentities(identityIds).load(0, identityIds.size());
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not read the user identities", e);
+    }
+  }
+
+  private int countUserIdentities() {
+    try {
+      return listUserIdentities(null).getSize();
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not count the user identities", e);
+    }
+  }
+
+  private ListAccess<Identity> listUserIdentities(List<Long> identityIds) {
+    ExtendProfileFilter filter = new ExtendProfileFilter();
+    filter.setProviderId(OrganizationIdentityProvider.NAME);
+    filter.setExcludeDeleted(false);
+    filter.setExcludeDisabled(false);
+    filter.setIdentityIds(identityIds);
+    // only social's database storage lists the deleted identities, and the
+    // Spring context doesn't have it: it is read from the portal container
+    return CommonsUtils.getService(RDBMSIdentityStorageImpl.class).findByFilter(filter);
   }
 
   public void synchronizeSpaces() {

@@ -1,0 +1,207 @@
+/**
+ * This file is part of the Meeds project (https://meeds.io/).
+ *
+ * Copyright (C) 2026 Meeds Association contact@meeds.io
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 3 of the License, or (at your option) any later version.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
+ */
+package io.meeds.chat.listeners;
+
+import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ADMIN_USERNAME;
+import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_RESTRICTED_USERS_GROUP;
+import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import org.exoplatform.commons.utils.PropertyManager;
+import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.organization.User;
+import org.exoplatform.services.organization.UserStatus;
+import org.exoplatform.services.organization.impl.UserImpl;
+import org.exoplatform.social.core.identity.model.Profile;
+import org.exoplatform.social.core.space.model.Space;
+
+import io.meeds.chat.MatrixBaseTest;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
+/**
+ * The chat account of a user who is enabled.
+ */
+class MatrixUserEnablingTest extends MatrixBaseTest {
+
+  @Autowired
+  private OrganizationService organizationService;
+
+  @Test
+  void aUserCreatedDisabledGetsAnAccountWhenEnabled() throws Exception {
+    Space space = getSpaceInstance(1);
+    createDisabledUser("enable98225a");
+    verifySaved(0);
+    addDisabledMember(space, "enable98225a");
+    clearInvocations(matrixHttpClient, agentPusherService);
+
+    enable("enable98225a");
+
+    verifySaved(1);
+    verify(matrixHttpClient, times(1)).saveUserAccount(any(),
+                                                       eq("enable98225a"),
+                                                       eq(true),
+                                                       eq(accessToken),
+                                                       eq(false),
+                                                       eq(true));
+    verify(matrixHttpClient, never()).disableAccount(anyString(), anyBoolean(), anyString());
+    assertEquals("@enable98225a:matrix.meeds.tn", matrixService.getMatrixIdForUser("enable98225a"));
+    verify(matrixHttpClient, times(1)).joinUserToRoom(matrixRoomId, "@enable98225a:matrix.meeds.tn", accessToken);
+    verify(agentPusherService, times(1)).enqueueIfDesired("enable98225a");
+  }
+
+  @Test
+  void anEnabledUserWithAnAccountIsEnabledInIt() throws Exception {
+    Space space = getSpaceInstance(1);
+    createUser("enable98225b");
+    spaceService.addMember(space, "enable98225b");
+    setMatrixId("enable98225b", "@kept98225:matrix.exo.tn");
+    organizationService.getUserHandler().setEnabled("enable98225b", false, false);
+    clearInvocations(matrixHttpClient, agentPusherService);
+
+    enable("enable98225b");
+
+    verifySaved(1);
+    verify(matrixHttpClient, times(1)).saveUserAccount(any(),
+                                                       eq("enable98225b"),
+                                                       eq(false),
+                                                       eq(accessToken),
+                                                       eq(true),
+                                                       eq(true));
+    verify(matrixHttpClient, times(1)).joinUserToRoom(matrixRoomId, "@kept98225:matrix.exo.tn", accessToken);
+    verify(agentPusherService, times(1)).enqueueIfDesired("enable98225b");
+  }
+
+  @Test
+  void aUserTheChatDoesNotServeGetsNoAccount() throws Exception {
+    Space space = getSpaceInstance(1);
+    PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "/platform/chat98225");
+    try {
+      createDisabledUser("enable98225c");
+      createDisabledUser("enable98225d");
+      addDisabledMember(space, "enable98225c");
+      clearInvocations(matrixHttpClient, agentPusherService);
+
+      enable("enable98225c");
+      PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "");
+      PropertyManager.setProperty(MATRIX_ADMIN_USERNAME, "enable98225d");
+      enable("enable98225d");
+    } finally {
+      PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "");
+    }
+
+    verifySaved(0);
+    verify(matrixHttpClient, never()).joinUserToRoom(anyString(), anyString(), anyString());
+    verify(agentPusherService, never()).enqueueIfDesired(anyString());
+    assertNull(matrixService.getMatrixIdForUser("enable98225c"));
+    assertNull(matrixService.getMatrixIdForUser("enable98225d"));
+  }
+
+  @Test
+  void enablingDoesNotFailWhenTheChatServerFails() throws Exception {
+    createDisabledUser("enable98225e");
+    when(matrixHttpClient.saveUserAccount(any(),
+                                          anyString(),
+                                          anyBoolean(),
+                                          anyString(),
+                                          anyBoolean(),
+                                          anyBoolean())).thenThrow(new IllegalStateException("The chat server does not answer"));
+    ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    ((Logger) LoggerFactory.getLogger(MatrixUserListener.class)).addAppender(log);
+    clearInvocations(matrixHttpClient, agentPusherService);
+
+    assertDoesNotThrow(() -> enable("enable98225e"));
+
+    assertTrue(organizationService.getUserHandler().findUserByName("enable98225e", UserStatus.ANY).isEnabled());
+    assertEquals(1,
+                 log.list.stream()
+                         .filter(event -> event.getLevel() == Level.ERROR)
+                         .filter(event -> event.getFormattedMessage().contains("enable98225e"))
+                         .count());
+    verify(agentPusherService, times(1)).enqueueIfDesired("enable98225e");
+  }
+
+  private User newUser(String userName) {
+    User user = organizationService.getUserHandler().createUserInstance(userName);
+    user.setFirstName("First");
+    user.setLastName("Last");
+    user.setEmail(userName + "@example.com");
+    return user;
+  }
+
+  private void createUser(String userName) throws Exception {
+    organizationService.getUserHandler().createUser(newUser(userName), false);
+  }
+
+  private void createDisabledUser(String userName) throws Exception {
+    User user = newUser(userName);
+    ((UserImpl) user).setEnabled(false);
+    organizationService.getUserHandler().createUser(user, true);
+  }
+
+  /**
+   * Only an enabled user can be added to a space: the user is made a member,
+   * then disabled again, with no chat account.
+   */
+  private void addDisabledMember(Space space, String userName) throws Exception {
+    organizationService.getUserHandler().setEnabled(userName, true, false);
+    spaceService.addMember(space, userName);
+    setMatrixId(userName, "");
+    organizationService.getUserHandler().setEnabled(userName, false, false);
+  }
+
+  private void enable(String userName) throws Exception {
+    organizationService.getUserHandler().setEnabled(userName, true, true);
+  }
+
+  private void setMatrixId(String userName, String matrixId) {
+    Profile profile = identityManager.getOrCreateUserIdentity(userName).getProfile();
+    profile.setProperty(USER_MATRIX_ID, matrixId);
+    identityManager.updateProfile(profile);
+  }
+
+  private void verifySaved(int times) throws Exception {
+    verify(matrixHttpClient, times(times)).saveUserAccount(any(),
+                                                          anyString(),
+                                                          anyBoolean(),
+                                                          anyString(),
+                                                          anyBoolean(),
+                                                          anyBoolean());
+  }
+}

@@ -19,14 +19,18 @@
 package io.meeds.chat.service;
 
 import io.meeds.chat.model.Room;
+import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.commons.utils.ListAccess;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserHandler;
+import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.services.organization.impl.UserImpl;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.identity.model.Profile;
 import org.exoplatform.social.core.identity.provider.OrganizationIdentityProvider;
+import org.exoplatform.social.core.jpa.storage.RDBMSIdentityStorageImpl;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.profile.ProfileFilter;
 import org.exoplatform.social.core.space.model.Space;
@@ -34,11 +38,16 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.ws.frameworks.json.impl.JsonException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -64,6 +73,7 @@ class MatrixSynchronizationServiceTest {
     organizationService = mock(OrganizationService.class);
     agentPusherService = mock(MatrixAgentPusherService.class);
     UserHandler userHandler = mock(UserHandler.class);
+    when(matrixService.deriveMatrixUserName(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
     matrixSynchronizationService = mock(MatrixSynchronizationService.class);
     ListAccess<Identity> userIdentitiesListAccess = mock(ListAccess.class);
     when(userIdentitiesListAccess.getSize()).thenReturn(3);
@@ -218,5 +228,181 @@ class MatrixSynchronizationServiceTest {
 
     verify(agentPusherService).enqueueIfDesired("lea");
     verify(agentPusherService, never()).enqueueIfDesired("bob");
+  }
+
+  @Test
+  void closingWithoutAnyAccountNeedsNoChatServer() throws Exception {
+    when(matrixService.findAccountToClose("disabled")).thenReturn(null);
+
+    try (MockedStatic<CommonsUtils> ignored = listOneDisabledUser()) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService).findAccountToClose("disabled");
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  @Test
+  void closingAnAccountFailsWhileTheChatServerIsNotAvailable() throws Exception {
+    when(matrixService.findAccountToClose("disabled")).thenReturn("@disabled:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(false);
+
+    try (MockedStatic<CommonsUtils> ignored = listOneDisabledUser()) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  @Test
+  void closingEndsWhenTheCountGrowsAfterTheLastPage() throws Exception {
+    AtomicInteger pages = new AtomicInteger();
+    ListAccess<Identity> identities = listPages(pages, userIdentity("enabled", true));
+    // a user arrives once the pages are being read
+    when(identities.getSize()).thenAnswer(invocation -> pages.get() == 0 ? 1 : 2);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+  }
+
+  @Test
+  void closingGivesUpWhenAUserIsNeverRead() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("enabled", true));
+    when(identities.getSize()).thenReturn(2);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+  }
+
+  @Test
+  void anInterruptionEndsTheClosing() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(),
+                                                userIdentity("first", false),
+                                                userIdentity("second", false));
+    when(identities.getSize()).thenReturn(2);
+    when(matrixService.findAccountToClose("first")).thenReturn("@first:matrix.server.tn");
+    when(matrixService.findAccountToClose("second")).thenReturn("@second:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+    when(matrixService.disableAccount("@first:matrix.server.tn")).thenAnswer(invocation -> {
+      Thread.currentThread().interrupt();
+      return false;
+    });
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+
+    verify(matrixService, never()).disableAccount("@second:matrix.server.tn");
+  }
+
+  @Test
+  void closingGoesOverGapsBetweenUsers() throws Exception {
+    ListAccess<Identity> identities = mock(ListAccess.class);
+    AtomicInteger pages = new AtomicInteger();
+    // two gaps, each shorter than the empty pages allowed in a row, not their sum
+    when(identities.load(anyInt(), anyInt())).thenAnswer(invocation -> {
+      int page = pages.incrementAndGet();
+      return page == 1 || page == 601 || page == 1201 ? new Identity[] { userIdentity("enabled", true) } : new Identity[0];
+    });
+    when(identities.getSize()).thenReturn(3);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+  }
+
+  @Test
+  void theCallersRequestIsRestartedAfterEachPageAndClosing() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(),
+                                                userIdentity("enabled", true),
+                                                userIdentity("disabled", false));
+    when(identities.getSize()).thenReturn(2);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities);
+        MockedStatic<RequestLifeCycle> requestLifeCycle = mockStatic(RequestLifeCycle.class)) {
+      matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers();
+
+      // two pages and one user to close
+      requestLifeCycle.verify(RequestLifeCycle::restartTransaction, times(3));
+    }
+  }
+
+  @Test
+  void anAccountIsKeptForAUserListedAsDisabledAndStoredAsEnabled() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(),
+                                                userIdentity("listed", false),
+                                                userIdentity("gone", false));
+    when(identities.getSize()).thenReturn(2);
+    UserImpl listed = new UserImpl("listed");
+    listed.setEnabled(true);
+    when(organizationService.getUserHandler().findUserByName("listed", UserStatus.ANY)).thenReturn(listed);
+    when(matrixService.deriveMatrixUserName(anyString())).thenReturn("listed");
+    when(matrixService.findAccountToClose("gone")).thenReturn("@listed:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService).findAccountToClose("gone");
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  @Test
+  void aUserEnabledWhileTheUsersAreReadKeepsItsAccount() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("back", false));
+    when(identities.getSize()).thenReturn(1);
+    UserImpl disabled = new UserImpl("back");
+    disabled.setEnabled(false);
+    UserImpl enabled = new UserImpl("back");
+    enabled.setEnabled(true);
+    when(organizationService.getUserHandler().findUserByName("back", UserStatus.ANY)).thenReturn(disabled, enabled);
+    when(matrixService.findAccountToClose("back")).thenReturn("@back:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  private MockedStatic<CommonsUtils> listOneDisabledUser() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("disabled", false));
+    when(identities.getSize()).thenReturn(1);
+    return storageListing(identities);
+  }
+
+  private Identity userIdentity(String userName, boolean enabled) {
+    Identity identity = new Identity(userName);
+    identity.setRemoteId(userName);
+    identity.setEnable(enabled);
+    return identity;
+  }
+
+  /** A first page holding these identities, then empty ones. */
+  private ListAccess<Identity> listPages(AtomicInteger pages, Identity... firstPage) throws Exception {
+    ListAccess<Identity> identities = mock(ListAccess.class);
+    when(identities.load(anyInt(), anyInt())).thenAnswer(invocation -> {
+      int page = pages.incrementAndGet();
+      if (page > 5000) {
+        throw new AssertionError("The closing doesn't end");
+      }
+      return page == 1 ? firstPage : new Identity[0];
+    });
+    return identities;
+  }
+
+  private MockedStatic<CommonsUtils> storageListing(ListAccess<Identity> identities) {
+    RDBMSIdentityStorageImpl identityStorage = mock(RDBMSIdentityStorageImpl.class);
+    when(identityStorage.findByFilter(any())).thenReturn(identities);
+    MockedStatic<CommonsUtils> commonsUtils = mockStatic(CommonsUtils.class);
+    commonsUtils.when(() -> CommonsUtils.getService(RDBMSIdentityStorageImpl.class)).thenReturn(identityStorage);
+    return commonsUtils;
   }
 }

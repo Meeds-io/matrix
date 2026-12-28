@@ -60,6 +60,12 @@ public class MatrixHttpClient {
 
   private static final Log    LOG                   = ExoLogger.getLogger(MatrixHttpClient.class.toString());
 
+  /** Bound of the deactivation of an account. */
+  private static final Duration    DEACTIVATION_TIMEOUT                 = Duration.ofSeconds(10);
+
+  /** Matrix error code of an answer about something the server doesn't have. */
+  private static final String      NOT_FOUND_ERROR_CODE                 = "M_NOT_FOUND";
+
   /** Bound of the read of a room's create event made before its power levels are updated. */
   private static final Duration    CREATE_EVENT_READ_TIMEOUT            = Duration.ofSeconds(10);
 
@@ -722,11 +728,22 @@ public class MatrixHttpClient {
     }
   }
 
-  public String disableAccount(String userName, boolean eraseData, String token) {
+  /**
+   * Deactivates an account of the Matrix server, without erasing its data. An
+   * account the server doesn't have counts as deactivated.
+   *
+   * @param userMatrixId the full id of the account
+   * @param eraseData not used, the data of the account is kept
+   * @param token the access token of the administrator
+   * @return true when the account is deactivated or unknown to the server, false
+   *         when the server refused or didn't answer
+   */
+  public boolean disableAccount(String userMatrixId, boolean eraseData, String token) {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_synapse/admin/v1/deactivate/" + userName;
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_synapse/admin/v1/deactivate/"
+        + URLEncoder.encode(userMatrixId, StandardCharsets.UTF_8);
     String payload = """
         {
           "erase": %s
@@ -734,20 +751,33 @@ public class MatrixHttpClient {
         """.formatted(Boolean.FALSE.toString()); // erase or not the user data on Matrix, currently : Not erase
 
     try {
-      HttpResponse<String> response = sendHttpPostRequest(url, token, payload);
+      HttpResponse<String> response = sendBoundedPostRequest(url, token, payload, DEACTIVATION_TIMEOUT);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
-        JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
-        JsonValue jsonResponse = jsonGenerator.createJsonObjectFromString(response.body());
-        return jsonResponse.getElement("id_server_unbind_result").getStringValue();
-      } else {
-        LOG.error("Error deactivating user, Matrix server returned HTTP {} error {}",
-                  String.valueOf(response.statusCode()),
-                  response.body());
-        return null;
+        return true;
+      } else if (response.statusCode() == 404 && isNotFoundError(response.body())) {
+        LOG.info("The Matrix server has no account {}, there is nothing to deactivate", userMatrixId);
+        return true;
       }
+      // the caller reports the failure, this line keeps what the server answered
+      LOG.warn("Error deactivating the account {}, Matrix server returned HTTP {} error {}",
+               userMatrixId,
+               String.valueOf(response.statusCode()),
+               response.body());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Could not deactivate the account {} on Matrix", userMatrixId, e);
     } catch (Exception e) {
-      LOG.error("Could not deactivate the user on Matrix", e);
-      return null;
+      LOG.warn("Could not deactivate the account {} on Matrix", userMatrixId, e);
+    }
+    return false;
+  }
+
+  private boolean isNotFoundError(String body) {
+    try {
+      return NOT_FOUND_ERROR_CODE.equals(new JSONObject(body).optString("errcode"));
+    } catch (JSONException _) {
+      // not an answer of the Matrix server
+      return false;
     }
   }
 
