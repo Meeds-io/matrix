@@ -39,8 +39,11 @@ export default {
   async created() {
     if (this.identityType === 'space') {
       const space = await this.$spaceService.getSpaceById(this.identityId, 'extendedProperties');
-      if (!space?.extendedProperties || (space?.extendedProperties['meeds.chat.authorized']
-                                       && space?.extendedProperties['meeds.chat.authorized'] === 'true')) {
+      // An absent key authorizes the chat, as the server's
+      // MatrixService#isChatAuthorizedByAdministration decides: the same map
+      // holds other addons' keys, such as the space security settings
+      const chatAuthorized = space?.extendedProperties?.['meeds.chat.authorized'];
+      if (chatAuthorized == null || chatAuthorized === 'true') {
         const room = await this.$matrixService.getSpaceRoom(this.identityId);
         this.displayed = room.status === 'ENABLED';
       }

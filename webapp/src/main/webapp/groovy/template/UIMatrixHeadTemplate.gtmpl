@@ -32,6 +32,21 @@
       // fails must cost the chat tile, never the page
       chatEnabled = false;
     }
+    // The space templates whose new spaces get a room, as the server decides
+    // them (MatrixService#toSpaceTemplateSetting: each template's chat keys,
+    // else its layout): the chat's quick-create drawer reads them, never a
+    // template's extended properties, which also hold other addons' keys
+    String chatSpaceTemplateIds = "";
+    try {
+      if (chatSettingsEntity != null) {
+        chatSpaceTemplateIds = chatSettingsEntity.spaceTemplateSetting
+                                                 .findAll { it.authorized && it.chatEnabledByDefault }
+                                                 .collect { it.id }
+                                                 .join(",");
+      }
+    } catch (Exception e) {
+      chatSpaceTemplateIds = "";
+    }
 %>
     <script type="text/javascript">
       const meedsChat = {};
@@ -41,6 +56,7 @@
       <% if (chatSettingsEntity != null && (chatSettingsEntity.privateRoomsEnabled || chatSettingsEntity.spaceRoomsEnabled)) {%>
       meedsChat.privateRoomsEnabled = <%= chatSettingsEntity != null ? chatSettingsEntity.privateRoomsEnabled : false %>;
       meedsChat.spaceRoomsEnabled = <%= chatSettingsEntity != null ? chatSettingsEntity.spaceRoomsEnabled : false %>;
+      meedsChat.chatSpaceTemplateIds = [<%= chatSpaceTemplateIds %>];
       <%}%>
     </script>
 <%}%>
