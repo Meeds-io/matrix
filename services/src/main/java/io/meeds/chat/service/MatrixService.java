@@ -1414,33 +1414,7 @@ public class MatrixService {
       spaceTemplates = spaceTemplateService.getSpaceTemplates();
     }
     for (SpaceTemplate spaceTemplate : spaceTemplates) {
-      SpaceTemplateSetting spaceTemplateSetting;
-      if (spaceTemplate.getExtendedProperties() == null || spaceTemplate.getExtendedProperties().isEmpty()) {
-        boolean isSpaceTemplateAuthorizedByDefault = getDefaultAuthorizedSpaceTemplates().contains(spaceTemplate.getLayout()); // we
-                                                                                                                               // use
-                                                                                                                               // layout
-                                                                                                                               // because
-                                                                                                                               // the
-                                                                                                                               // space
-                                                                                                                               // template
-                                                                                                                               // name
-                                                                                                                               // is
-                                                                                                                               // Localized
-        spaceTemplateSetting = new SpaceTemplateSetting(spaceTemplate.getId(),
-                                                        spaceTemplate.getName(),
-                                                        spaceTemplate.getIcon(),
-                                                        isSpaceTemplateAuthorizedByDefault,
-                                                        isSpaceTemplateAuthorizedByDefault);
-      } else {
-        spaceTemplateSetting = new SpaceTemplateSetting();
-        spaceTemplateSetting.setName(spaceTemplate.getName());
-        spaceTemplateSetting.setIcon(spaceTemplate.getIcon());
-        spaceTemplateSetting.setId(spaceTemplate.getId());
-        spaceTemplateSetting.setAuthorized("true".equals(spaceTemplate.getExtendedProperties().get(SPACE_CHAT_AUTHORIZED)));
-        spaceTemplateSetting.setChatEnabledByDefault("true".equals(spaceTemplate.getExtendedProperties()
-                                                                                .get(SPACE_CHAT_ENABLED_BY_DEFAULT)));
-      }
-      chatSettingsEntity.getSpaceTemplateSetting().add(spaceTemplateSetting);
+      chatSettingsEntity.getSpaceTemplateSetting().add(toSpaceTemplateSetting(spaceTemplate, getDefaultAuthorizedSpaceTemplates()));
     }
     return chatSettingsEntity;
   }
@@ -2280,5 +2254,33 @@ public class MatrixService {
       return edit.getEditedContent();
     }
     return StringUtils.removeStart(edit.getMessageContent(), "* ");
+  }
+
+  /**
+   * Builds the chat settings of a space template. Each value is the one its
+   * key stores; a value whose key the template does not hold is decided by the
+   * template's layout, its name being localized: authorized and enabled by
+   * default when the layout is one of {@code meeds.chat.authorized.space.templates}.
+   * The template's extended properties also hold other addons' keys, such as
+   * the space security settings (EXO-93237), which never stand for a chat value.
+   *
+   * @param spaceTemplate the space template
+   * @param authorizedLayouts the layouts whose templates authorize the chat by
+   *          default
+   * @return the template's chat settings
+   */
+  static SpaceTemplateSetting toSpaceTemplateSetting(SpaceTemplate spaceTemplate, List<String> authorizedLayouts) {
+    Map<String, String> properties = spaceTemplate.getExtendedProperties() == null ? Collections.emptyMap()
+                                                                                   : spaceTemplate.getExtendedProperties();
+    boolean authorizedByLayout = authorizedLayouts != null && authorizedLayouts.contains(spaceTemplate.getLayout());
+    return new SpaceTemplateSetting(spaceTemplate.getId(),
+                                    spaceTemplate.getName(),
+                                    spaceTemplate.getIcon(),
+                                    getChatValue(properties, SPACE_CHAT_AUTHORIZED, authorizedByLayout),
+                                    getChatValue(properties, SPACE_CHAT_ENABLED_BY_DEFAULT, authorizedByLayout));
+  }
+
+  private static boolean getChatValue(Map<String, String> properties, String key, boolean layoutValue) {
+    return properties.containsKey(key) ? "true".equals(properties.get(key)) : layoutValue;
   }
 }

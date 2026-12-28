@@ -75,11 +75,13 @@ export function chatRootOptions(serverName, channel) {
         const circleTemplate = templates?.find(template => template.system && template.layout === 'circle' && !template.deleted);
         // `find` returns undefined when the deployment ships no system circle
         // template, so the template has to be tested before its properties are
-        // read at all
+        // read at all. Whether its new spaces get a room is the server's
+        // decision (each template's chat keys, else the layouts of
+        // meeds.chat.authorized.space.templates), listed by the head template:
+        // the template's extended properties also hold other addons' keys
+        const chatSpaceTemplateIds = typeof meedsChat !== 'undefined' && meedsChat.chatSpaceTemplateIds || [];
         this.spaceCircleTemplate = circleTemplate
-          && (!circleTemplate.extendedProperties
-            || (circleTemplate.extendedProperties['meeds.chat.authorized'] === 'true'
-              && circleTemplate.extendedProperties['meeds.chat.enabledByDefault'] === 'true'))
+          && chatSpaceTemplateIds.includes(circleTemplate.id)
           && circleTemplate || null;
         if (this.spaceCircleTemplate) {
           const subspaceTemplateIds = await this.$spaceTemplateService.getSubspaceTemplateIds() || [];
