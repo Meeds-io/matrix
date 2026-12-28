@@ -45,7 +45,8 @@ export default {
         this.displayed = room.status === 'ENABLED';
       }
     } else {
-      this.displayed = true;
+      // the same condition on the viewer as on a user card
+      this.displayed = matrixUserId !== 'null';
     }
   },
   methods: {
