@@ -661,6 +661,8 @@ public class MatrixHttpClient {
                         user.getProfile().getEmail(),
                         String.valueOf(false));
     } else {
+      // only an enabling or a disabling names the account's state
+      String accountState = isEnableUserOperation ? ", \"deactivated\": true" : "";
       payload = """
           {
             "displayname": "%s",
@@ -669,10 +671,9 @@ public class MatrixHttpClient {
                 "medium": "email",
                 "address": "%s"
               }
-            ],
-            "deactivated": %s
+            ]%s
           }
-          """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail(), String.valueOf(!isUserEnabled));
+          """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail(), accountState);
     }
     try {
       HttpResponse<String> response = sendHttpPutRequest(url, token, payload);

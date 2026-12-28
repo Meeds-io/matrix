@@ -2820,7 +2820,7 @@ export function getMatrixIdOfUser(userId) {
   if (!userId) {
     return;
   }
-  return fetch(`/matrix/rest/matrix/findId/${userId}`, {
+  return fetch(`/matrix/rest/matrix/findId/${encodeURIComponent(userId)}`, {
     method: 'GET',
     credentials: 'include',
   }).then(resp => {
