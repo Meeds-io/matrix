@@ -239,6 +239,7 @@ export default {
       try {
         // reading a chat id can take a request: what is sent is taken before it, the input and the room can change meanwhile
         const room = this.room;
+        const sentContent = composer.innerHTML;
         const content = composer.cloneNode(true);
         const targetReplyMessage = this.targetReplyMessage;
         const messageToEdit = this.messageToEdit;
@@ -281,9 +282,17 @@ export default {
           this.$root.$emit('message-sent-statistics', message, room);
         }
 
-        this.resetComposer();
-        this.mentioningInProgress = false;
-        this.messageToEdit = null;
+        // only what was sent is reset: what was written or started meanwhile stays
+        if (this.$refs.messageComposerArea?.innerHTML === sentContent) {
+          this.resetInput();
+          this.mentioningInProgress = false;
+        }
+        if (this.targetReplyMessage === targetReplyMessage) {
+          this.targetReplyMessage = null;
+        }
+        if (this.messageToEdit === messageToEdit) {
+          this.messageToEdit = null;
+        }
         this.$emit('scroll-to-end');
       } catch (error) {
         console.error('Failed to send message:', error);
@@ -307,8 +316,14 @@ export default {
       if (listed?.matrixId) {
         return listed.matrixId;
       }
-      // the server is asked about a user the room holds no chat id for: it refuses one with none recorded
-      return this.$matrixService.getMatrixIdOfUser(userName).catch(() => null);
+      // the server is asked about a user the room holds no chat id for. Only its 404 says that none is recorded:
+      // any other failure stops the send, which keeps the input and its mentions
+      return this.$matrixService.getMatrixIdOfUser(userName).catch(error => {
+        if (error.status === 404) {
+          return null;
+        }
+        throw error;
+      });
     },
     parseMentions(composer, message, chatIds) {
       const mentionsArray = Array.from(composer.querySelectorAll('span[data-user-id]'))
@@ -347,12 +362,15 @@ export default {
       if (!this.$refs.messageComposerArea) {
         return;
       }
+      this.resetInput();
+      this.targetReplyMessage = null;
+      this.messageToEdit = null;
+    },
+    resetInput() {
       this.resetComposerHeight();
       this.$refs.messageComposerArea.innerHTML = '';
       this.messageContent = null;
       this.insertedNewLine = false;
-      this.targetReplyMessage = null;
-      this.messageToEdit = null;
       this.setInputFocus();
     },
     resetComposerHeight() {

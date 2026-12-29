@@ -2827,7 +2827,9 @@ export function getMatrixIdOfUser(userId) {
     if (resp?.ok) {
       return resp.text();
     } else {
-      throw new Error('Get Matrix Id of user : Response code indicates a server error', resp);
+      const error = new Error('Get Matrix Id of user : Response code indicates a server error');
+      error.status = resp?.status;
+      throw error;
     }
   });
 }

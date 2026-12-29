@@ -139,15 +139,6 @@ class MatrixAccountStateTest {
     assertFalse(account.get(STATE_FIELD).booleanValue());
   }
 
-  @Test
-  void aDisablingSendsTheAccountState() throws Exception {
-    matrixService.saveUserAccount(identity, false, true, false);
-
-    JsonNode account = sentAccount();
-    assertTrue(account.has(STATE_FIELD));
-    assertTrue(account.get(STATE_FIELD).booleanValue());
-  }
-
   private JsonNode sentAccount() {
     ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
     httpHelper.verify(() -> HTTPHelper.sendHttpPutRequest(eq(ACCOUNT_URL), eq(ACCESS_TOKEN), payload.capture()));
