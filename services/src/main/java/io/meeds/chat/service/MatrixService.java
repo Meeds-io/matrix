@@ -201,7 +201,7 @@ public class MatrixService {
   /**
    * Waits until the attempts to connect to the chat server, made when the
    * platform starts, are over, whether they succeeded or not
-   * ({@link #isServiceAvailable()} tells it). The wait ends in any case after the
+   * ({@code isServiceAvailable()} tells it). The wait ends in any case after the
    * time the configured attempts may take.
    *
    * @throws InterruptedException when the wait is interrupted
