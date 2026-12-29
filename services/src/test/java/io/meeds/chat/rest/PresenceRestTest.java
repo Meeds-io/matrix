@@ -18,19 +18,15 @@
  */
 package io.meeds.chat.rest;
 
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.Arrays;
-import java.util.stream.IntStream;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,9 +45,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-import org.exoplatform.services.user.UserStateModel;
-import org.exoplatform.services.user.UserStateService;
-
+import io.meeds.chat.service.PresenceService;
 import io.meeds.spring.web.security.PortalAuthenticationManager;
 import io.meeds.spring.web.security.WebSecurityConfiguration;
 
@@ -78,7 +72,7 @@ class PresenceRestTest {
   private WebApplicationContext context;
 
   @MockitoBean
-  private UserStateService      userStateService;
+  private PresenceService       presenceService;
 
   @BeforeEach
   void setUp() {
@@ -92,63 +86,30 @@ class PresenceRestTest {
     mockMvc.perform(get(REST_PATH).param(PARAMETER, "john")
                                   .with(user(CURRENT_USER).authorities(new SimpleGrantedAuthority("guests"))))
            .andExpect(status().isForbidden());
-    verifyNoInteractions(userStateService);
+    verifyNoInteractions(presenceService);
   }
 
   @Test
-  void readsEachDistinctNameOnceAndIgnoresBlankOnes() throws Exception {
-    // the answer for a name no user has, as for any user who is not connected
-    when(userStateService.getUserState(anyString())).thenReturn(presence("ghost", UserStateService.STATUS_OFFLINE));
-    when(userStateService.getUserState("john")).thenReturn(presence("john", UserStateService.DEFAULT_STATUS));
-    when(userStateService.getUserState("james")).thenReturn(presence("james", "donotdisturb"));
+  void answersThePresencesOfTheAskedUsers() throws Exception {
+    when(presenceService.getPresences(List.of("john", "james"))).thenReturn(Map.of("john", "available", "james", "offline"));
 
-    String answer = mockMvc.perform(get(REST_PATH).param(PARAMETER, "john", "james", "john", " ", "", "ghost")
-                                                  .with(currentUser()))
+    String answer = mockMvc.perform(get(REST_PATH).param(PARAMETER, "john", "james").with(currentUser()))
                            .andExpect(status().isOk())
                            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                            .andReturn()
                            .getResponse()
                            .getContentAsString();
 
-    JSONAssert.assertEquals("{\"john\":\"available\",\"james\":\"donotdisturb\",\"ghost\":\"offline\"}", answer, true);
-    verify(userStateService, times(1)).getUserState("john");
-    verify(userStateService, times(3)).getUserState(anyString());
+    JSONAssert.assertEquals("{\"john\":\"available\",\"james\":\"offline\"}", answer, true);
   }
 
   @Test
-  void answersAnInvisibleUserAsOffline() throws Exception {
-    when(userStateService.getUserState("john")).thenReturn(presence("john", UserStateService.INVISIBLE));
-    when(userStateService.getUserState(CURRENT_USER)).thenReturn(presence(CURRENT_USER, UserStateService.INVISIBLE));
+  void answers400WhenTheServiceRefusesTheNames() throws Exception {
+    when(presenceService.getPresences(List.of("john"))).thenThrow(new IllegalArgumentException("presences.tooManyUserNames"));
 
-    String answer = mockMvc.perform(get(REST_PATH).param(PARAMETER, "john", CURRENT_USER).with(currentUser()))
-                           .andExpect(status().isOk())
-                           .andReturn()
-                           .getResponse()
-                           .getContentAsString();
-
-    JSONAssert.assertEquals("{\"john\":\"offline\",\"mary\":\"offline\"}", answer, true);
-  }
-
-  @Test
-  void refusesMoreThanOneHundredDistinctNames() throws Exception {
-    when(userStateService.getUserState(anyString())).thenReturn(presence("ghost", UserStateService.STATUS_OFFLINE));
-    String[] userNames = IntStream.rangeClosed(1, 101).mapToObj(index -> "user" + index).toArray(String[]::new);
-
-    mockMvc.perform(get(REST_PATH).param(PARAMETER, userNames).with(currentUser()))
+    mockMvc.perform(get(REST_PATH).param(PARAMETER, "john").with(currentUser()))
            .andExpect(status().isBadRequest())
            .andExpect(status().reason("presences.tooManyUserNames"));
-    verifyNoInteractions(userStateService);
-
-    // a name asked twice counts once
-    mockMvc.perform(get(REST_PATH).param(PARAMETER, Arrays.copyOf(userNames, 100))
-                                  .param(PARAMETER, "user1")
-                                  .with(currentUser()))
-           .andExpect(status().isOk())
-           .andExpect(jsonPath("$.length()").value(100));
-  }
-
-  private static UserStateModel presence(String userName, String status) {
-    return new UserStateModel(userName, 0, status);
   }
 
   private static RequestPostProcessor currentUser() {
