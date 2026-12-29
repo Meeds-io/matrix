@@ -126,7 +126,7 @@ const channel = new BroadcastChannel(appId);
 
 export function init(serverName) {
   exoi18n.loadLanguageAsync(lang, i18NUrl).then(i18n => {
-    registerChatExtensions(i18n.messages[lang]['matrix.chat.open']);
+    registerChatExtensions(i18n.messages[lang]['matrix.chat.open'], i18n.messages[lang]['matrix.chat.open.unavailable']);
     Vue.createApp({
       template: `<matrix-chat-button id="matrixChatButton" serverName="${serverName}"/>`,
       vuetify: Vue.prototype.vuetifyOptions,
