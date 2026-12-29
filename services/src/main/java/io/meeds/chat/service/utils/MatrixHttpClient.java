@@ -341,6 +341,17 @@ public class MatrixHttpClient {
    * @return String : access token for the authenticated user
    */
   public String authenticateUser(String userName, String password) throws JsonException, IOException, InterruptedException {
+    return authenticateUser(userName, password, null);
+  }
+
+  /**
+   * Authenticates a user like {@link #authenticateUser(String, String)}. With a
+   * timeout, the call lasts no longer: a login the server limits isn't tried
+   * again.
+   */
+  private String authenticateUser(String userName, String password, Duration timeout) throws JsonException,
+                                                                                      IOException,
+                                                                                      InterruptedException {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
@@ -357,12 +368,13 @@ public class MatrixHttpClient {
 
         """.formatted(userName, password);
     try {
-      HttpResponse<String> response = sendHttpPostRequest(url, "", payload);
+      HttpResponse<String> response = timeout == null ? sendHttpPostRequest(url, "", payload)
+                                                      : sendBoundedPostRequest(url, "", payload, timeout);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
         JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
         return jsonGenerator.createJsonObjectFromString(response.body()).getElement("access_token").getStringValue();
       } else {
-        if (response.statusCode() == 429) {
+        if (response.statusCode() == 429 && timeout == null) {
           long sleepInMs = new JsonGeneratorImpl().createJsonObjectFromString(response.body())
                                                   .getElement("retry_after_ms")
                                                   .getLongValue();
@@ -624,6 +636,30 @@ public class MatrixHttpClient {
                                 String token,
                                 boolean isEnableUserOperation,
                                 boolean isUserEnabled) {
+    return saveUserAccount(user, matrixUserId, isNew, token, isEnableUserOperation, isUserEnabled, null);
+  }
+
+  /**
+   * Creates the account of a user, each call to the server lasting no longer
+   * than {@code timeout}.
+   *
+   * @param user the user
+   * @param matrixUserId the corresponding matrix ID
+   * @param token the access token
+   * @param timeout the timeout of the creation, and of the first login
+   * @return the user Matrix ID
+   */
+  public String createUserAccount(Identity user, String matrixUserId, String token, Duration timeout) {
+    return saveUserAccount(user, matrixUserId, true, token, false, true, timeout);
+  }
+
+  private String saveUserAccount(Identity user,
+                                 String matrixUserId,
+                                 boolean isNew,
+                                 String token,
+                                 boolean isEnableUserOperation,
+                                 boolean isUserEnabled,
+                                 Duration timeout) {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
@@ -682,14 +718,15 @@ public class MatrixHttpClient {
           """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail());
     }
     try {
-      HttpResponse<String> response = sendHttpPutRequest(url, token, payload);
+      HttpResponse<String> response = timeout == null ? sendHttpPutRequest(url, token, payload)
+                                                      : sendBoundedPutRequest(url, token, payload, timeout);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
         JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
         JsonValue userAccount = jsonGenerator.createJsonObjectFromString(response.body());
         String fullMatrixID = userAccount.getElement("name").getStringValue();
         // If the user is a new user, we need to authenticate him
         if (isNew) {
-          authenticateUser(matrixUserId, password);
+          authenticateUser(matrixUserId, password, timeout);
           LOG.info("User {} authenticated successfully", user.getRemoteId());
         }
         return fullMatrixID.contains(":") ? fullMatrixID.substring(1, fullMatrixID.indexOf(":")) : fullMatrixID;

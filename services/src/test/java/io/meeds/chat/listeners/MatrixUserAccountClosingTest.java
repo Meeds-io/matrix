@@ -277,8 +277,10 @@ class MatrixUserAccountClosingTest extends MatrixBaseTest {
   }
 
   @Test
-  void chatTurnedOffCallsNoChatServer() throws Exception {
+  void theAccountIsClosedWithTheChatTurnedOffToo() throws Exception {
+    stubClosing(true);
     createUser("off98225", "off98225");
+    createUser("offdisabled98225", "offdisabled98225");
     ListAppender<ILoggingEvent> log = captureLog();
     settingService.set(Context.GLOBAL,
                        Scope.APPLICATION,
@@ -286,11 +288,13 @@ class MatrixUserAccountClosingTest extends MatrixBaseTest {
                        SettingValue.create(new ChatSettings(false, false, false).toString()));
     try {
       organizationService.getUserHandler().removeUser("off98225", true);
+      disable("offdisabled98225");
     } finally {
       settingService.remove(Context.GLOBAL, Scope.APPLICATION, CHAT_SETTINGS);
     }
 
-    verifyNoClosing();
+    verifyClosed("@off98225:matrix.exo.tn");
+    verifyClosed("@offdisabled98225:matrix.exo.tn");
     assertEquals(List.of(), errors(log));
   }
 

@@ -209,6 +209,10 @@ public class MatrixBaseTest extends AbstractSpringTest {
                                             String matrixUserId = invocation.getArgument(1);
                                             return "@" + matrixUserId + ":matrix.meeds.tn";
                                           });
+    when(matrixHttpClient.createUserAccount(any(Identity.class), anyString(), anyString(), any())).thenAnswer(invocation -> {
+      String matrixUserId = invocation.getArgument(1);
+      return "@" + matrixUserId + ":matrix.meeds.tn";
+    });
     when(matrixHttpClient.getAccessToken(anyString())).thenReturn(accessToken);
   }
 

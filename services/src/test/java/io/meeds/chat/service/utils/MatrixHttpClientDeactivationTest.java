@@ -25,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -51,8 +53,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
 /**
- * The deactivation of an account against a local HTTP server. The answer bodies
- * are the ones of Synapse's deactivation endpoint.
+ * The deactivation of an account against a local HTTP server. The answers are
+ * the ones of a live Synapse 1.155.0, kept verbatim under
+ * {@code /synapse-1.155.0/}.
  */
 class MatrixHttpClientDeactivationTest {
 
@@ -70,7 +73,7 @@ class MatrixHttpClientDeactivationTest {
 
   private volatile int           status           = 200;
 
-  private volatile String        body             = "{\"id_server_unbind_result\":\"success\"}";
+  private volatile String        body             = recorded("deactivate-response.json");
 
   private volatile boolean       stalled;
 
@@ -117,7 +120,7 @@ class MatrixHttpClientDeactivationTest {
   @Test
   void anUnknownAccountCountsAsDeactivated() {
     status = 404;
-    body = "{\"errcode\":\"M_NOT_FOUND\",\"error\":\"User not found\"}";
+    body = recorded("deactivate-unknown-response.json");
 
     assertTrue(deactivate("@unknown:matrix.meeds.tn"));
   }
@@ -125,14 +128,14 @@ class MatrixHttpClientDeactivationTest {
   @Test
   void anyOtherRefusalIsAFailure() {
     status = 404;
-    body = "{\"errcode\":\"M_UNRECOGNIZED\",\"error\":\"Unrecognized request\"}";
+    body = recorded("deactivate-wrong-path-response.json");
     assertFalse(deactivate("@user:matrix.meeds.tn"));
 
     body = "<html>Not Found</html>";
     assertFalse(deactivate("@user:matrix.meeds.tn"));
 
     status = 403;
-    body = "{\"errcode\":\"M_FORBIDDEN\",\"error\":\"You are not a server admin\"}";
+    body = recorded("deactivate-not-admin-response.json");
     assertFalse(deactivate("@user:matrix.meeds.tn"));
   }
 
@@ -154,7 +157,7 @@ class MatrixHttpClientDeactivationTest {
     logger.addAppender(log);
     try {
       status = 403;
-      body = "{\"errcode\":\"M_FORBIDDEN\",\"error\":\"You are not a server admin\"}";
+      body = recorded("deactivate-not-admin-response.json");
       assertFalse(deactivate("@user:matrix.meeds.tn"));
       server.stop(0);
       assertFalse(deactivate("@user:matrix.meeds.tn"));
@@ -163,6 +166,14 @@ class MatrixHttpClientDeactivationTest {
     }
 
     assertEquals(List.of(Level.WARN, Level.WARN), log.list.stream().map(ILoggingEvent::getLevel).toList());
+  }
+
+  private static String recorded(String answer) {
+    try (InputStream file = MatrixHttpClientDeactivationTest.class.getResourceAsStream("/synapse-1.155.0/" + answer)) {
+      return new String(file.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   private boolean deactivate(String account) {

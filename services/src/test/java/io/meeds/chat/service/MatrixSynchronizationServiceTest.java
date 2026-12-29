@@ -255,6 +255,74 @@ class MatrixSynchronizationServiceTest {
   }
 
   @Test
+  void closingWaitsForAChatServerConnectedAfterTheStepStarted() throws Exception {
+    when(matrixService.findAccountToClose("disabled")).thenReturn("@disabled:matrix.server.tn");
+    when(matrixService.disableAccount("@disabled:matrix.server.tn")).thenReturn(true);
+    when(matrixService.isServiceAvailable()).thenReturn(false);
+    doAnswer(invocation -> {
+      when(matrixService.isServiceAvailable()).thenReturn(true);
+      return null;
+    }).when(matrixService).waitForConnectionAttempts();
+
+    try (MockedStatic<CommonsUtils> ignored = listOneDisabledUser()) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService).disableAccount("@disabled:matrix.server.tn");
+  }
+
+  @Test
+  void anInterruptionEndsTheWaitForTheChatServer() throws Exception {
+    when(matrixService.findAccountToClose("disabled")).thenReturn("@disabled:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+    doThrow(new InterruptedException()).when(matrixService).waitForConnectionAttempts();
+
+    try (MockedStatic<CommonsUtils> ignored = listOneDisabledUser()) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  @Test
+  void aUserWhoseStateCannotBeReadIsAFailureAndTheNextOneIsClosed() throws Exception {
+    when(organizationService.getUserHandler().findUserByName("unread",
+                                                             UserStatus.ANY)).thenThrow(new IllegalStateException("No answer"));
+
+    assertOnlyTheNextAccountIsClosed();
+
+    verify(matrixService, never()).findAccountToClose("unread");
+  }
+
+  @Test
+  void aUserWhoseAccountCannotBeReadIsAFailureAndTheNextOneIsClosed() throws Exception {
+    when(matrixService.findAccountToClose("unread")).thenThrow(new IllegalStateException("No answer"));
+
+    assertOnlyTheNextAccountIsClosed();
+  }
+
+  /** The step fails, so that it runs again, once every user is tried. */
+  private void assertOnlyTheNextAccountIsClosed() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(),
+                                                userIdentity("unread", false),
+                                                userIdentity("next", false));
+    when(identities.getSize()).thenReturn(2);
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+    when(matrixService.findAccountToClose("next")).thenReturn("@next:matrix.server.tn");
+    when(matrixService.disableAccount(anyString())).thenReturn(true);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService, times(1)).disableAccount(anyString());
+    verify(matrixService).disableAccount("@next:matrix.server.tn");
+  }
+
+  @Test
   void closingEndsWhenTheCountGrowsAfterTheLastPage() throws Exception {
     AtomicInteger pages = new AtomicInteger();
     ListAccess<Identity> identities = listPages(pages, userIdentity("enabled", true));
@@ -264,6 +332,9 @@ class MatrixSynchronizationServiceTest {
     try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
       assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
     }
+
+    // no user to close, nothing to wait for
+    verify(matrixService, never()).waitForConnectionAttempts();
   }
 
   @Test
@@ -272,7 +343,12 @@ class MatrixSynchronizationServiceTest {
     when(identities.getSize()).thenReturn(2);
 
     try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
-      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+      IllegalStateException failure =
+                                    assertThrows(IllegalStateException.class,
+                                                 () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+
+      assertTrue(failure.getMessage().contains("1 of 2 users"), failure.getMessage());
+      assertTrue(failure.getMessage().contains("from 101 to 100200:"), failure.getMessage());
     }
   }
 

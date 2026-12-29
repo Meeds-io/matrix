@@ -18,6 +18,7 @@
  */
 package io.meeds.chat.listeners;
 
+import static io.meeds.chat.service.utils.MatrixConstants.CHAT_SETTINGS;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ADMIN_USERNAME;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_RESTRICTED_USERS_GROUP;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
@@ -35,19 +36,27 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import org.exoplatform.commons.api.settings.SettingService;
+import org.exoplatform.commons.api.settings.SettingValue;
+import org.exoplatform.commons.api.settings.data.Context;
+import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.services.organization.impl.UserImpl;
+import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.identity.model.Profile;
 import org.exoplatform.social.core.space.model.Space;
 
 import io.meeds.chat.MatrixBaseTest;
+import io.meeds.chat.service.model.ChatSettings;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -62,9 +71,14 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
   @Autowired
   private OrganizationService organizationService;
 
+  @Autowired
+  private SettingService      settingService;
+
   @Test
   void aUserCreatedDisabledGetsAnAccountWhenEnabled() throws Exception {
     Space space = getSpaceInstance(1);
+    // the members of the space get their accounts at its creation
+    clearInvocations(matrixHttpClient);
     createDisabledUser("enable98225a");
     verifySaved(0);
     addDisabledMember(space, "enable98225a");
@@ -72,13 +86,12 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
 
     enable("enable98225a");
 
-    verifySaved(1);
-    verify(matrixHttpClient, times(1)).saveUserAccount(any(),
-                                                       eq("enable98225a"),
-                                                       eq(true),
-                                                       eq(accessToken),
-                                                       eq(false),
-                                                       eq(true));
+    // the administrator's request waits for the chat server no longer than this
+    verify(matrixHttpClient, times(1)).createUserAccount(any(Identity.class),
+                                                         eq("enable98225a"),
+                                                         eq(accessToken),
+                                                         eq(Duration.ofSeconds(10)));
+    verifySaved(0);
     verify(matrixHttpClient, never()).disableAccount(anyString(), anyBoolean(), anyString());
     assertEquals("@enable98225a:matrix.meeds.tn", matrixService.getMatrixIdForUser("enable98225a"));
     verify(matrixHttpClient, times(1)).joinUserToRoom(matrixRoomId, "@enable98225a:matrix.meeds.tn", accessToken);
@@ -108,6 +121,35 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
   }
 
   @Test
+  void withTheChatTurnedOffAnAccountIsEnabledAndNoneIsCreated() throws Exception {
+    createUser("enable98225f");
+    setMatrixId("enable98225f", "@off98225:matrix.exo.tn");
+    organizationService.getUserHandler().setEnabled("enable98225f", false, false);
+    createDisabledUser("enable98225g");
+    clearInvocations(matrixHttpClient, agentPusherService);
+    settingService.set(Context.GLOBAL,
+                       Scope.APPLICATION,
+                       CHAT_SETTINGS,
+                       SettingValue.create(new ChatSettings(false, false, false).toString()));
+    try {
+      enable("enable98225f");
+      enable("enable98225g");
+    } finally {
+      settingService.remove(Context.GLOBAL, Scope.APPLICATION, CHAT_SETTINGS);
+    }
+
+    verifySaved(1);
+    verify(matrixHttpClient, times(1)).saveUserAccount(any(),
+                                                       eq("enable98225f"),
+                                                       eq(false),
+                                                       eq(accessToken),
+                                                       eq(true),
+                                                       eq(true));
+    verify(matrixHttpClient, never()).createUserAccount(any(Identity.class), anyString(), anyString(), any());
+    assertNull(matrixService.getMatrixIdForUser("enable98225g"));
+  }
+
+  @Test
   void aUserTheChatDoesNotServeGetsNoAccount() throws Exception {
     Space space = getSpaceInstance(1);
     PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "/platform/chat98225");
@@ -126,6 +168,7 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
     }
 
     verifySaved(0);
+    verify(matrixHttpClient, never()).createUserAccount(any(Identity.class), anyString(), anyString(), any());
     verify(matrixHttpClient, never()).joinUserToRoom(anyString(), anyString(), anyString());
     verify(agentPusherService, never()).enqueueIfDesired(anyString());
     assertNull(matrixService.getMatrixIdForUser("enable98225c"));
@@ -135,12 +178,10 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
   @Test
   void enablingDoesNotFailWhenTheChatServerFails() throws Exception {
     createDisabledUser("enable98225e");
-    when(matrixHttpClient.saveUserAccount(any(),
-                                          anyString(),
-                                          anyBoolean(),
-                                          anyString(),
-                                          anyBoolean(),
-                                          anyBoolean())).thenThrow(new IllegalStateException("The chat server does not answer"));
+    when(matrixHttpClient.createUserAccount(any(Identity.class),
+                                            anyString(),
+                                            anyString(),
+                                            any())).thenThrow(new IllegalStateException("The chat server does not answer"));
     ListAppender<ILoggingEvent> log = new ListAppender<>();
     log.start();
     ((Logger) LoggerFactory.getLogger(MatrixUserListener.class)).addAppender(log);
@@ -154,6 +195,8 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
                          .filter(event -> event.getLevel() == Level.ERROR)
                          .filter(event -> event.getFormattedMessage().contains("enable98225e"))
                          .count());
+    // the first call that fails ends the calls to the chat server
+    verify(matrixHttpClient, never()).joinUserToRoom(anyString(), anyString(), anyString());
     verify(agentPusherService, times(1)).enqueueIfDesired("enable98225e");
   }
 

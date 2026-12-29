@@ -98,6 +98,8 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
 import static org.apache.commons.lang3.StringUtils.isNumeric;
@@ -138,6 +140,12 @@ public class MatrixService {
    */
   @Getter
   private volatile boolean               serviceAvailable;
+
+  /** How long, in seconds, the calls of one attempt to connect may last before the wait for them ends. */
+  private static final int               CONNECTION_ATTEMPT_TIME   = 30;
+
+  /** Open once the attempts to connect to the chat server are over. */
+  private final CountDownLatch           connectionAttempts        = new CountDownLatch(1);
 
   private volatile String                matrixAccessToken;
 
@@ -181,7 +189,28 @@ public class MatrixService {
    */
   @PostConstruct
   public void init() {
-    AsyncTaskUtils.runAsync("Matrix connection init Thread", this::connectToMatrixServer);
+    AsyncTaskUtils.runAsync("Matrix connection init Thread", () -> {
+      try {
+        connectToMatrixServer();
+      } finally {
+        connectionAttempts.countDown();
+      }
+    });
+  }
+
+  /**
+   * Waits until the attempts to connect to the chat server, made when the
+   * platform starts, are over, whether they succeeded or not
+   * ({@link #isServiceAvailable()} tells it). The wait ends in any case after the
+   * time the configured attempts may take.
+   *
+   * @throws InterruptedException when the wait is interrupted
+   */
+  public void waitForConnectionAttempts() throws InterruptedException {
+    long timeout = (long) getConnectionRetryAttempts() * (getConnectionRetryDelay() + CONNECTION_ATTEMPT_TIME);
+    if (!connectionAttempts.await(timeout, TimeUnit.SECONDS)) {
+      LOG.warn("The connection to the Matrix server is not over after {}s", timeout);
+    }
   }
 
   private void connectToMatrixServer() {
@@ -266,7 +295,7 @@ public class MatrixService {
    * 
    * @return boolean : chat status
    */
-  public boolean isChatFeatureEnabled() {
+  private boolean isChatFeatureEnabled() {
     ChatSettingsEntity settings = loadChatSettings();
     return settings == null || settings.isChatEnabled();
   }
@@ -574,6 +603,27 @@ public class MatrixService {
                                                        this.getMatrixAccessToken(),
                                                        isEnableUserOperation,
                                                        isUserEnabled);
+    return recordMatrixId(user, matrixId);
+  }
+
+  /**
+   * Creates the chat account of a user, like
+   * {@link #saveUserAccount(Identity, boolean)}, each call to the chat server
+   * lasting no longer than {@code timeout}.
+   *
+   * @param user the user identity
+   * @param timeout the timeout of each call
+   * @return the matrix user ID
+   */
+  public String createUserAccount(Identity user, Duration timeout) throws JsonException, IOException, InterruptedException {
+    return recordMatrixId(user,
+                          matrixHttpClient.createUserAccount(user,
+                                                             deriveMatrixUserName(user.getRemoteId()),
+                                                             this.getMatrixAccessToken(),
+                                                             timeout));
+  }
+
+  private String recordMatrixId(Identity user, String matrixId) {
     Identity userIdentity = identityManager.getOrCreateUserIdentity(user.getRemoteId());
     Profile userProfile = userIdentity.getProfile();
     if (StringUtils.isNotBlank(matrixId) && (userProfile.getProperty(USER_MATRIX_ID) == null
@@ -661,7 +711,8 @@ public class MatrixService {
   /**
    * Closes the chat account of a user who is deleted or disabled. Nothing is
    * done for a user with no chat account to close (see
-   * {@link #findAccountToClose(String)}), nor when the id is an enabled user's.
+   * {@link #findAccountToClose(String)}), nor when the same name, with or
+   * without the prefix of the numeric names, is an enabled user's.
    *
    * @param userName the user name, of a deleted user too
    * @return false when the chat server didn't confirm the closing

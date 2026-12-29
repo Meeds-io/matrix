@@ -39,6 +39,7 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.util.List;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
@@ -47,6 +48,9 @@ import static io.meeds.chat.service.utils.MatrixConstants.*;
 public class MatrixUserListener extends UserEventListener {
 
   private static final Log    LOG = ExoLogger.getLogger(MatrixUserListener.class);
+
+  /** Bound of each call that creates the account of a user who is enabled. */
+  private static final Duration ACCOUNT_CREATION_TIMEOUT = Duration.ofSeconds(10);
 
   @Autowired
   private IdentityManager     identityManager;
@@ -95,8 +99,8 @@ public class MatrixUserListener extends UserEventListener {
 
   @Override
   public void postSetEnabled(User user) throws Exception {
-    boolean serviceEnabled = matrixService.isServiceEnabled();
-    if (serviceEnabled && StringUtils.equals(PropertyManager.getProperty(MATRIX_ADMIN_USERNAME), user.getUserName())) {
+    boolean serverAvailable = matrixService.isServiceAvailable();
+    if (serverAvailable && StringUtils.equals(PropertyManager.getProperty(MATRIX_ADMIN_USERNAME), user.getUserName())) {
       LOG.warn("Could not set enable the Matrix admin user");
       return;
     }
@@ -104,7 +108,7 @@ public class MatrixUserListener extends UserEventListener {
       closeChatAccount(user.getUserName());
       return;
     }
-    if (!serviceEnabled) {
+    if (!serverAvailable) {
       return;
     }
     Identity userIdentity = identityManager.getOrCreateUserIdentity(user.getUserName());
@@ -114,10 +118,11 @@ public class MatrixUserListener extends UserEventListener {
       String matrixUserId = (String) userProfile.getProperty(USER_MATRIX_ID);
       try {
         if (StringUtils.isNotBlank(matrixUserId)) {
+          // with the chat turned off too, as for the closing
           matrixService.saveUserAccount(userIdentity, false, true, user.isEnabled());
-        } else if (matrixService.isChatUser(user.getUserName())) {
+        } else if (matrixService.isServiceEnabled() && matrixService.isChatUser(user.getUserName())) {
           // no account yet: it is created here, as at a save
-          matrixService.saveUserAccount(userIdentity, true);
+          matrixService.createUserAccount(userIdentity, ACCOUNT_CREATION_TIMEOUT);
           matrixUserId = matrixService.getMatrixIdForUser(user.getUserName());
         } else {
           return;
@@ -153,14 +158,15 @@ public class MatrixUserListener extends UserEventListener {
   }
 
   /**
-   * Closes the chat account of a user who is deleted or disabled. It never fails
-   * the operation on the user: a failure is logged.
+   * Closes the chat account of a user who is deleted or disabled, with the chat
+   * turned off too. It never fails the operation on the user: a failure is
+   * logged, and the closing isn't tried again.
    *
    * @param userName the user name
    */
   private void closeChatAccount(String userName) {
     try {
-      if (matrixService.isChatFeatureEnabled() && !matrixService.closeUserAccount(userName)) {
+      if (!matrixService.closeUserAccount(userName)) {
         LOG.error("Could not close the chat account of the user {}", userName);
       }
     } catch (InterruptedException ie) {

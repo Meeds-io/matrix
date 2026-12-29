@@ -139,11 +139,19 @@ public class MatrixSynchronizationService {
       readIdentities += identities.length;
       emptyPages = identities.length == 0 ? emptyPages + 1 : 0;
       if (emptyPages > MAX_EMPTY_PAGES) {
-        throw new IllegalStateException("Not every user was read, the step runs again at the next start");
+        long firstEmptyId = firstId - (long) MAX_EMPTY_PAGES * pageSize;
+        throw new IllegalStateException(("Only %s of %s users are read, and none has an identity id from %s to %s:"
+            + " the step runs again at the next start").formatted(readIdentities,
+                                                                  userIdentities,
+                                                                  firstEmptyId,
+                                                                  firstId + pageSize - 1));
       }
       firstId += pageSize;
       // ids have gaps: an empty page ends the run once every identity is read
     } while (identities.length > 0 || readIdentities < userIdentities);
+    if (!deletedOrDisabledUsers.isEmpty()) {
+      waitForChatServer();
+    }
     int closedAccounts = 0;
     for (String userName : deletedOrDisabledUsers) {
       String account = null;
@@ -171,6 +179,16 @@ public class MatrixSynchronizationService {
     LOG.info("Summary :: {} chat accounts of deleted and disabled users closed, {} failures", closedAccounts, failures);
     if (failures > 0) {
       throw new IllegalStateException("%s failures while closing chat accounts, the step runs again at the next start".formatted(failures));
+    }
+  }
+
+  /** The connection to the chat server starts with the platform, as the step does. */
+  private void waitForChatServer() {
+    try {
+      matrixService.waitForConnectionAttempts();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while waiting for the chat server, the step runs again at the next start", e);
     }
   }
 

@@ -327,6 +327,29 @@ class MatrixHttpClientTest {
   }
 
   @Test
+  void theCreationOfAnAccountWithATimeoutBoundsEachCall() {
+    Identity identity = new Identity();
+    identity.setRemoteId("userOne");
+    Profile profile = new Profile();
+    profile.setProperty(Profile.FULL_NAME, "User One");
+    profile.setProperty(Profile.EMAIL, "user@email.com");
+    identity.setProfile(profile);
+    when(responseOK.body()).thenReturn("{\"name\": \"@userone:matrix.exo.com\"}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPutRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenReturn(responseOK);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenReturn(responseTooManyRequests);
+
+    assertEquals("userone", matrixHttpClient.createUserAccount(identity, "userone", accessToken, TIMEOUT));
+
+    // a login the server limits isn't tried again, and the account is created
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(endsWith("/login"), anyString(), anyString(), eq(TIMEOUT)),
+                              times(1));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPutRequest(anyString(), anyString(), anyString()), never());
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPostRequest(anyString(), anyString(), anyString()), never());
+  }
+
+  @Test
   void disableAccount() {
   }
 
