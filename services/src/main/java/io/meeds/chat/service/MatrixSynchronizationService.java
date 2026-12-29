@@ -99,7 +99,7 @@ public class MatrixSynchronizationService {
   /**
    * Closes the chat accounts of the users who are deleted or disabled. Every
    * user is tried, one call each, once all the users are read: an account whose
-   * id is an enabled user's is kept.
+   * id is an enabled user's, or one whose state can't be read, is kept.
    *
    * @throws IllegalStateException when the chat server didn't confirm every
    *           closing, or the step didn't go through every user
@@ -110,7 +110,8 @@ public class MatrixSynchronizationService {
 
   void closeAccountsOfDeletedAndDisabledUsers(int pageSize) {
     LOG.info("Start:: close the chat accounts of the deleted and disabled users");
-    Set<String> enabledUserIds = new HashSet<>();
+    // the ids of the enabled users, and of those whose state can't be read
+    Set<String> keptUserIds = new HashSet<>();
     List<String> deletedOrDisabledUsers = new ArrayList<>();
     int failures = 0;
     // counted once, so that users who arrive meanwhile don't move the end
@@ -125,12 +126,13 @@ public class MatrixSynchronizationService {
         String userName = identity.getRemoteId();
         try {
           if (!identity.isDeleted() && identity.isEnable() || isEnabledUser(userName)) {
-            enabledUserIds.add(matrixService.deriveMatrixUserName(userName));
+            keptUserIds.add(matrixService.deriveMatrixUserName(userName));
           } else {
             deletedOrDisabledUsers.add(userName);
           }
         } catch (Exception e) {
           failures++;
+          keptUserIds.add(matrixService.deriveMatrixUserName(userName));
           LOG.error("Could not close the chat account of the user {}", userName, e);
         }
       }
@@ -156,7 +158,7 @@ public class MatrixSynchronizationService {
     for (String userName : deletedOrDisabledUsers) {
       String account = null;
       try {
-        account = findAccountStillToClose(userName, enabledUserIds);
+        account = findAccountStillToClose(userName, keptUserIds);
       } catch (Exception e) {
         failures++;
         LOG.error("Could not close the chat account of the user {}", userName, e);
@@ -194,16 +196,18 @@ public class MatrixSynchronizationService {
 
   /**
    * Reads again, at the turn of a user listed as deleted or disabled, whether
-   * the user is enabled: the account of a user re-enabled meanwhile is kept, as
-   * is one whose id is an enabled user's.
+   * the user is enabled: the account of a user re-enabled meanwhile is kept. So
+   * is one whose id is kept since the listing, or when the same name, with or
+   * without the prefix of the numeric names, is an enabled user's by now.
    */
-  private String findAccountStillToClose(String userName, Set<String> enabledUserIds) throws Exception { // NOSONAR
+  private String findAccountStillToClose(String userName, Set<String> keptUserIds) throws Exception { // NOSONAR
     if (isEnabledUser(userName)) {
       return null;
     }
     String account = matrixService.findAccountToClose(userName);
-    if (account != null && enabledUserIds.contains(matrixService.deriveMatrixUserName(userName))) {
-      LOG.warn("The chat account of the user {} is kept: its id is an enabled user's", userName);
+    if (account != null && (keptUserIds.contains(matrixService.deriveMatrixUserName(userName))
+        || matrixService.isNameWithOrWithoutPrefixEnabled(userName))) {
+      LOG.warn("The chat account of the user {} is kept: its id is an enabled user's, or one whose state can't be read", userName);
       return null;
     }
     return account;

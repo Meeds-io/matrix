@@ -328,6 +328,43 @@ class MatrixHttpClientTest {
 
   @Test
   void theCreationOfAnAccountWithATimeoutBoundsEachCall() {
+    Identity identity = stubTheCreationOfAnAccount();
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenReturn(responseTooManyRequests)
+                      .thenThrow(new HttpTimeoutException("request timed out"))
+                      .thenReturn(responseOK);
+
+    // a login that the server limits, that times out, or whose answer holds no
+    // token isn't tried again, and the account is created
+    for (int logins = 1; logins <= 3; logins++) {
+      assertEquals("userone", matrixHttpClient.createUserAccount(identity, "userone", accessToken, TIMEOUT));
+      int expectedLogins = logins;
+      MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(endsWith("/login"), anyString(), anyString(), eq(TIMEOUT)),
+                                times(expectedLogins));
+    }
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPutRequest(anyString(), anyString(), anyString()), never());
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPostRequest(anyString(), anyString(), anyString()), never());
+  }
+
+  @Test
+  void anInterruptionOfTheFirstLoginEndsTheCreationOfAnAccountWithATimeout() {
+    Identity identity = stubTheCreationOfAnAccount();
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenThrow(new InterruptedException());
+
+    try {
+      RuntimeException failure =
+                               assertThrows(RuntimeException.class,
+                                            () -> matrixHttpClient.createUserAccount(identity, "userone", accessToken, TIMEOUT));
+
+      assertInstanceOf(InterruptedException.class, failure.getCause());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  private Identity stubTheCreationOfAnAccount() {
     Identity identity = new Identity();
     identity.setRemoteId("userOne");
     Profile profile = new Profile();
@@ -337,16 +374,7 @@ class MatrixHttpClientTest {
     when(responseOK.body()).thenReturn("{\"name\": \"@userone:matrix.exo.com\"}");
     MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPutRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
                       .thenReturn(responseOK);
-    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), eq(TIMEOUT)))
-                      .thenReturn(responseTooManyRequests);
-
-    assertEquals("userone", matrixHttpClient.createUserAccount(identity, "userone", accessToken, TIMEOUT));
-
-    // a login the server limits isn't tried again, and the account is created
-    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(endsWith("/login"), anyString(), anyString(), eq(TIMEOUT)),
-                              times(1));
-    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPutRequest(anyString(), anyString(), anyString()), never());
-    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendHttpPostRequest(anyString(), anyString(), anyString()), never());
+    return identity;
   }
 
   @Test

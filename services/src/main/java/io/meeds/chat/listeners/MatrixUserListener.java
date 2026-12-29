@@ -109,6 +109,7 @@ public class MatrixUserListener extends UserEventListener {
       return;
     }
     if (!serverAvailable) {
+      LOG.error("Could not enable the chat account of the user {}", user.getUserName());
       return;
     }
     Identity userIdentity = identityManager.getOrCreateUserIdentity(user.getUserName());

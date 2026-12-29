@@ -1422,8 +1422,12 @@ public class MatrixService {
   /**
    * Tells whether the name with, or without, the numeric prefix is an enabled
    * user's.
+   *
+   * @param userName the user name
+   * @return true when that other name is an enabled user's, false for a name that
+   *         isn't numeric, with or without the prefix
    */
-  private boolean isNameWithOrWithoutPrefixEnabled(String userName) throws Exception { // NOSONAR
+  public boolean isNameWithOrWithoutPrefixEnabled(String userName) throws Exception { // NOSONAR
     String prefix = getNumericUserNamePrefix();
     String lookedUpName;
     if (isNumeric(userName)) {

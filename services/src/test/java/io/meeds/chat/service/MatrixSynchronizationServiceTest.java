@@ -448,6 +448,44 @@ class MatrixSynchronizationServiceTest {
     verify(matrixService, never()).disableAccount(anyString());
   }
 
+  @Test
+  void anAccountIsKeptWhenTheNameWithThePrefixIsEnabledAfterTheListing() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("123", false));
+    when(identities.getSize()).thenReturn(1);
+    when(matrixService.findAccountToClose("123")).thenReturn("@u123:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+    // enabled during the wait that follows the listing
+    doAnswer(invocation -> {
+      when(matrixService.isNameWithOrWithoutPrefixEnabled("123")).thenReturn(true);
+      return null;
+    }).when(matrixService).waitForConnectionAttempts();
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertDoesNotThrow(() -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService).findAccountToClose("123");
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
+  @Test
+  void anAccountIsKeptWhenTheStateOfTheNameWithThePrefixCannotBeRead() throws Exception {
+    ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("123", false), userIdentity("u123", false));
+    when(identities.getSize()).thenReturn(2);
+    when(organizationService.getUserHandler().findUserByName("u123",
+                                                             UserStatus.ANY)).thenThrow(new IllegalStateException("No answer"));
+    when(matrixService.deriveMatrixUserName("123")).thenReturn("u123");
+    when(matrixService.findAccountToClose("123")).thenReturn("@u123:matrix.server.tn");
+    when(matrixService.isServiceAvailable()).thenReturn(true);
+
+    try (MockedStatic<CommonsUtils> ignored = storageListing(identities)) {
+      assertThrows(IllegalStateException.class, () -> matrixSynchronizationService.closeAccountsOfDeletedAndDisabledUsers());
+    }
+
+    verify(matrixService).findAccountToClose("123");
+    verify(matrixService, never()).disableAccount(anyString());
+  }
+
   private MockedStatic<CommonsUtils> listOneDisabledUser() throws Exception {
     ListAccess<Identity> identities = listPages(new AtomicInteger(), userIdentity("disabled", false));
     when(identities.getSize()).thenReturn(1);

@@ -41,6 +41,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
@@ -182,22 +183,48 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
                                             anyString(),
                                             anyString(),
                                             any())).thenThrow(new IllegalStateException("The chat server does not answer"));
-    ListAppender<ILoggingEvent> log = new ListAppender<>();
-    log.start();
-    ((Logger) LoggerFactory.getLogger(MatrixUserListener.class)).addAppender(log);
+    ListAppender<ILoggingEvent> log = captureLog();
     clearInvocations(matrixHttpClient, agentPusherService);
 
     assertDoesNotThrow(() -> enable("enable98225e"));
 
     assertTrue(organizationService.getUserHandler().findUserByName("enable98225e", UserStatus.ANY).isEnabled());
-    assertEquals(1,
-                 log.list.stream()
-                         .filter(event -> event.getLevel() == Level.ERROR)
-                         .filter(event -> event.getFormattedMessage().contains("enable98225e"))
-                         .count());
+    assertEquals(1, countErrors(log, "enable98225e"));
     // the first call that fails ends the calls to the chat server
     verify(matrixHttpClient, never()).joinUserToRoom(anyString(), anyString(), anyString());
     verify(agentPusherService, times(1)).enqueueIfDesired("enable98225e");
+  }
+
+  @Test
+  void anUnavailableChatServerIsReportedWithTheUserName() throws Exception {
+    createDisabledUser("enable98225h");
+    ListAppender<ILoggingEvent> log = captureLog();
+    clearInvocations(matrixHttpClient, agentPusherService);
+    ReflectionTestUtils.setField(matrixService, "serviceAvailable", false);
+    try {
+      assertDoesNotThrow(() -> enable("enable98225h"));
+    } finally {
+      ReflectionTestUtils.setField(matrixService, "serviceAvailable", true);
+    }
+
+    assertTrue(organizationService.getUserHandler().findUserByName("enable98225h", UserStatus.ANY).isEnabled());
+    assertEquals(1, countErrors(log, "enable98225h"));
+    verifySaved(0);
+    verify(matrixHttpClient, never()).createUserAccount(any(Identity.class), anyString(), anyString(), any());
+  }
+
+  private ListAppender<ILoggingEvent> captureLog() {
+    ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    ((Logger) LoggerFactory.getLogger(MatrixUserListener.class)).addAppender(log);
+    return log;
+  }
+
+  private long countErrors(ListAppender<ILoggingEvent> log, String userName) {
+    return log.list.stream()
+                   .filter(event -> event.getLevel() == Level.ERROR)
+                   .filter(event -> event.getFormattedMessage().contains(userName))
+                   .count();
   }
 
   private User newUser(String userName) {

@@ -641,7 +641,7 @@ public class MatrixHttpClient {
 
   /**
    * Creates the account of a user, each call to the server lasting no longer
-   * than {@code timeout}.
+   * than {@code timeout}. A first login that fails doesn't undo the creation.
    *
    * @param user the user
    * @param matrixUserId the corresponding matrix ID
@@ -726,16 +726,40 @@ public class MatrixHttpClient {
         String fullMatrixID = userAccount.getElement("name").getStringValue();
         // If the user is a new user, we need to authenticate him
         if (isNew) {
-          authenticateUser(matrixUserId, password, timeout);
-          LOG.info("User {} authenticated successfully", user.getRemoteId());
+          logInNewUser(user, matrixUserId, password, timeout);
         }
         return fullMatrixID.contains(":") ? fullMatrixID.substring(1, fullMatrixID.indexOf(":")) : fullMatrixID;
       } else {
         throw new RuntimeException("Error creating a user account, Matrix server returned HTTP %s error %s".formatted(response.statusCode(),
                                                                                                                       response.body()));
       }
+    } catch (InterruptedException e) {
+      // without a timeout, the caller goes on with the next user
+      if (timeout != null) {
+        Thread.currentThread().interrupt();
+      }
+      throw new RuntimeException("Could not create a user account on Matrix", e);
     } catch (Exception e) {
       throw new RuntimeException("Could not create a user account on Matrix", e);
+    }
+  }
+
+  /**
+   * Logs a user in for the first time, once the account is created. With a
+   * timeout, a login that fails or isn't answered in time is logged and leaves
+   * the account created.
+   */
+  private void logInNewUser(Identity user, String matrixUserId, String password, Duration timeout) throws JsonException,
+                                                                                                   IOException,
+                                                                                                   InterruptedException {
+    try {
+      authenticateUser(matrixUserId, password, timeout);
+      LOG.info("User {} authenticated successfully", user.getRemoteId());
+    } catch (JsonException | IOException | RuntimeException e) {
+      if (timeout == null) {
+        throw e;
+      }
+      LOG.error("The first login of the user {} failed, the chat account is created", user.getRemoteId());
     }
   }
 
