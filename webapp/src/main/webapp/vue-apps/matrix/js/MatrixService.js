@@ -2795,6 +2795,27 @@ export async function resetUnseenOnFirstMessageSeen(roomId, userId) {
   return true;
 }
 
+/**
+ * Opens the conversation of the current user with a person, or shows a message when chat is not available with them.
+ *
+ * @param {String} userName the username of the person
+ * @param {String} unavailableMessage the message to show when chat is not available
+ * @returns {Promise} settled once the conversation is asked for, or the message shown
+ */
+export function openChatWithPerson(userName, unavailableMessage) {
+  const showUnavailable = () => document.dispatchEvent(new CustomEvent('alert-message', {detail: {
+    alertType: 'info',
+    alertMessage: unavailableMessage,
+  }}));
+  return getMatrixIdOfUser(userName).then(personMatrixId => {
+    if (personMatrixId) {
+      openDMRoom(eXo.env.portal.userName, userName, matrixServerName, matrixUserId, personMatrixId);
+    } else {
+      showUnavailable();
+    }
+  }).catch(showUnavailable);
+}
+
 export function getMatrixIdOfUser(userId) {
   if (!userId) {
     return;
