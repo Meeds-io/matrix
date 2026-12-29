@@ -1636,6 +1636,26 @@ class MatrixHttpClientTest {
     MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any()), never());
   }
 
+  /** An answer that isn't the expected JSON is an error of the chat server. */
+  @Test
+  void anAnswerThatIsNotTheExpectedJsonIsAMatrixException() {
+    HttpResponse answer = mock(HttpResponse.class);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), any())).thenReturn(answer);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any())).thenReturn(answer);
+    Instant deadline = Instant.now().plus(TIMEOUT);
+
+    when(answer.body()).thenReturn("<html><body>Too Many Requests</body></html>");
+    when(answer.statusCode()).thenReturn(429);
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getAccessToken(jwtToken, deadline));
+    when(answer.statusCode()).thenReturn(200);
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getAccessToken(jwtToken, deadline));
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline));
+
+    // a JSON answer without an access token
+    when(answer.body()).thenReturn("{}");
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getAccessToken(jwtToken, deadline));
+  }
+
   private static boolean isWithinTimeout(Duration timeout) {
     return timeout.isPositive() && timeout.compareTo(TIMEOUT) <= 0;
   }

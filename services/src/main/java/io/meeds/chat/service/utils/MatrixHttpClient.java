@@ -51,6 +51,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import static io.meeds.chat.service.utils.HTTPHelper.*;
 import static io.meeds.chat.service.utils.MatrixConstants.*;
@@ -212,7 +213,7 @@ public class MatrixHttpClient {
   }
 
   private static Duration getRateLimitWait(HttpResponse<String> response) {
-    long retryAfterMs = new JSONObject(response.body()).optLong("retry_after_ms", MAX_RATE_LIMIT_WAIT.toMillis());
+    long retryAfterMs = readJson(response, json -> json.optLong("retry_after_ms", MAX_RATE_LIMIT_WAIT.toMillis()));
     return Duration.ofMillis(Math.max(0, retryAfterMs));
   }
 
@@ -220,7 +221,21 @@ public class MatrixHttpClient {
     if (response.statusCode() < 200 || response.statusCode() >= 300) {
       throw new MatrixException("Could not log in on Matrix with a JWT, Matrix server returned HTTP " + response.statusCode());
     }
-    return new JSONObject(response.body()).getString("access_token");
+    return readJson(response, json -> json.getString("access_token"));
+  }
+
+  /**
+   * Reads the JSON answer of the server.
+   *
+   * @throws MatrixException when the answer isn't the expected JSON, as one
+   *           written by a proxy
+   */
+  private static <T> T readJson(HttpResponse<String> response, Function<JSONObject, T> reader) {
+    try {
+      return reader.apply(new JSONObject(response.body()));
+    } catch (JSONException e) {
+      throw new MatrixException("Unexpected body in an answer of the Matrix server, HTTP " + response.statusCode(), e);
+    }
   }
 
   private static Duration timeLeft(Instant deadline) throws HttpTimeoutException {
@@ -530,7 +545,7 @@ public class MatrixHttpClient {
    *         Matrix user id, empty when the account may not read the members or
    *         the server does not know the room
    * @throws MatrixUnauthorizedException when the token is rejected
-   * @throws MatrixException when Synapse answers another error
+   * @throws MatrixException when Synapse answers another error, or no JSON
    * @throws IOException when the request fails, or at the deadline
    * @throws InterruptedException when the request is interrupted
    */
@@ -540,12 +555,16 @@ public class MatrixHttpClient {
     String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH
         + URLEncoder.encode(MatrixRoomIdUtils.toFullRoomId(roomId), StandardCharsets.UTF_8) + "/members";
     HttpResponse<String> response = sendBoundedGetRequest(url, accessToken, timeLeft(deadline));
-    Map<String, String> memberships = new HashMap<>();
     if (response.statusCode() == 403 || response.statusCode() == 404) {
-      return memberships;
+      return new HashMap<>();
     }
     checkClientApiResponse(response, "listing the members of a room");
-    JSONArray events = new JSONObject(response.body()).optJSONArray("chunk");
+    return readJson(response, MatrixHttpClient::readMemberships);
+  }
+
+  private static Map<String, String> readMemberships(JSONObject members) {
+    Map<String, String> memberships = new HashMap<>();
+    JSONArray events = members.optJSONArray("chunk");
     for (int i = 0; events != null && i < events.length(); i++) {
       JSONObject event = events.getJSONObject(i);
       JSONObject content = event.optJSONObject("content");

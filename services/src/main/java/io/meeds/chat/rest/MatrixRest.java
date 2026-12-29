@@ -179,7 +179,7 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isBlank(firstParticipant) || StringUtils.isBlank(secondParticipant)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the ids of the participants should not be null");
     }
-    String currentUser = storedUserName(request.getRemoteUser());
+    String currentUser = signedInUserName(request);
     String firstUser = storedUserName(firstParticipant);
     String secondUser = storedUserName(secondParticipant);
     if (!StringUtils.equals(currentUser, firstUser) && !StringUtils.equals(currentUser, secondUser)) {
@@ -216,7 +216,7 @@ public class MatrixRest implements ResourceContainer {
     }
     room.setFirstParticipant(storedUserName(room.getFirstParticipant()));
     room.setSecondParticipant(storedUserName(room.getSecondParticipant()));
-    String currentUserName = storedUserName(request.getRemoteUser());
+    String currentUserName = signedInUserName(request);
     if (!StringUtils.equals(currentUserName, room.getFirstParticipant())
         && !StringUtils.equals(currentUserName, room.getSecondParticipant())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can record a direct messaging room");
@@ -392,11 +392,12 @@ public class MatrixRest implements ResourceContainer {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the user can list their direct messaging rooms");
     }
 
+    String currentUser = signedInUserName(request);
     Map<String, String[]> userDMRooms = new HashMap<>();
-    List<Room> rooms = matrixService.getMatrixDMRoomsOfUser(user);
+    List<Room> rooms = matrixService.getMatrixDMRoomsOfUser(currentUser);
     for (Room dmRoom : rooms) {
       Identity userIdentity;
-      if (dmRoom.getFirstParticipant().equals(user)) {
+      if (dmRoom.getFirstParticipant().equals(currentUser)) {
         userIdentity = identityManager.getOrCreateUserIdentity(dmRoom.getSecondParticipant());
       } else {
         userIdentity = identityManager.getOrCreateUserIdentity(dmRoom.getFirstParticipant());
@@ -425,7 +426,7 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isNotBlank(roomId)) {
       roomId = MatrixRoomIdUtils.toStoredRoomId(roomId);
     }
-    String currentUserName = request.getRemoteUser();
+    String currentUserName = signedInUserName(request);
     Room room = matrixService.getById(roomId);
     if (room == null || !matrixService.canAccess(room, currentUserName)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no room with this ID");
@@ -467,7 +468,7 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isBlank(query)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "query parameter is required");
     }
-    String userName = request.getRemoteUser();
+    String userName = signedInUserName(request);
     List<ChatSearchResult> results = matrixService.searchChatMessages(userName, query, conversationId, limit);
     // Enrich each hit with the conversation avatar for the UI, reusing the same
     // resolution as the room list (buildRoomEntityFromRoom -> updateRoomEntity).
@@ -509,7 +510,7 @@ public class MatrixRest implements ResourceContainer {
     if (StringUtils.isBlank(roomId)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "roomId parameter is required");
     }
-    String userName = request.getRemoteUser();
+    String userName = signedInUserName(request);
     Room room = matrixService.getById(roomId);
     if (room == null || !matrixService.canAccess(room, userName)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
@@ -559,7 +560,7 @@ public class MatrixRest implements ResourceContainer {
                                                @RequestBody(description = "Rooms received from Matrix", required = true)
                                                @org.springframework.web.bind.annotation.RequestBody
                                                RoomList rooms) {
-    String userName = request.getRemoteUser();
+    String userName = signedInUserName(request);
     rooms = processRooms(rooms, userName);
     return ResponseEntity.ok().body(rooms);
   }
@@ -726,7 +727,7 @@ public class MatrixRest implements ResourceContainer {
                                          @RequestParam(name = "roomId")
                                          String roomId) {
 
-    String userName = request.getRemoteUser();
+    String userName = signedInUserName(request);
     if (StringUtils.isBlank(roomId)) {
       return ResponseEntity.badRequest().body("roomId parameter is required");
     }
@@ -756,7 +757,7 @@ public class MatrixRest implements ResourceContainer {
                              @RequestParam(value = "ts", required = false)
                              Long readTimestamp) {
     try {
-      chatNotificationService.markRoomAsRead(request.getRemoteUser(), roomId, eventId, readTimestamp);
+      chatNotificationService.markRoomAsRead(signedInUserName(request), roomId, eventId, readTimestamp);
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
     } catch (IllegalArgumentException e) {
@@ -815,6 +816,15 @@ public class MatrixRest implements ResourceContainer {
           "chatAuthorizedForSpace": %s
         }
         """.formatted(chatAuthorizedForSpace);
+  }
+
+  /**
+   * @param request the request of a signed-in user
+   * @return the name the platform stores for this user, which the participants of
+   *         a recorded room are compared with
+   */
+  private String signedInUserName(HttpServletRequest request) {
+    return storedUserName(request.getRemoteUser());
   }
 
   /**

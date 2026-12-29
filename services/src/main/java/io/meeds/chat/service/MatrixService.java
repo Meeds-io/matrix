@@ -38,6 +38,7 @@ import io.meeds.chat.service.utils.AsyncTaskUtils;
 import io.meeds.chat.service.utils.MatrixHttpClient;
 import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.chat.service.utils.MatrixException;
+import io.meeds.chat.service.utils.MatrixSignIn;
 import io.meeds.chat.service.utils.MatrixUnauthorizedException;
 import io.meeds.chat.service.utils.MatrixUserCall;
 import io.meeds.chat.storage.MatrixRoomStorage;
@@ -1866,12 +1867,6 @@ public class MatrixService {
                          jwtToken -> timeout == null ? matrixHttpClient.getAccessToken(jwtToken)
                                                      : matrixHttpClient.getAccessToken(jwtToken, timeout),
                          operation);
-  }
-
-  /** A sign-in to the chat server with the JWT of a user. */
-  @FunctionalInterface
-  private interface MatrixSignIn {
-    String getAccessToken(String jwtToken) throws JsonException, IOException, InterruptedException;
   }
 
   private <T> T signInAndCall(String userName,

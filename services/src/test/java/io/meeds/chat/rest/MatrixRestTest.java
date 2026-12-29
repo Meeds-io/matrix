@@ -679,21 +679,11 @@ class MatrixRestTest {
    */
   @Test
   void aUserSignedInUnderAnotherCaseRecordsAndReadsTheirPrivateChat() throws Exception {
-    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
-    createUserIdentity(SIMPLE_USER);
-    createUserIdentity("userTwo");
-    Identity user = identityManager.getOrCreateUserIdentity(SIMPLE_USER);
     String signedInName = SIMPLE_USER.toUpperCase();
-    when(identityManager.getOrCreateUserIdentity(signedInName)).thenReturn(user);
-    Room dm = new Room();
-    dm.setRoomId("!dm:matrix.meeds.tn");
-    dm.setFirstParticipant(SIMPLE_USER);
-    dm.setSecondParticipant("userTwo");
-    dm.setStatus(RoomStatus.ENABLED.name());
+    Room dm = stubPrivateChatOfUserSignedInAs(signedInName);
     when(matrixService.createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER))).thenReturn(dm);
-    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenReturn(dm);
     when(matrixService.getDirectMessagingRoom(SIMPLE_USER, "userTwo")).thenReturn(dm);
-    RequestPostProcessor signedInUser = user(signedInName).password(TEST_PASSWORD).authorities(new SimpleGrantedAuthority("users"));
+    RequestPostProcessor signedInUser = signedInAs(signedInName);
 
     for (String participant : List.of(SIMPLE_USER, signedInName)) {
       Room room = new Room();
@@ -715,6 +705,90 @@ class MatrixRestTest {
                                               .param("firstParticipant", "userOne")
                                               .param("secondParticipant", "userTwo"))
            .andExpect(status().isForbidden());
+  }
+
+  /**
+   * The lists and the answers about a room hold the private chat of a user
+   * signed in under another case of their name.
+   */
+  @Test
+  void aUserSignedInUnderAnotherCaseReadsTheirPrivateChatInTheLists() throws Exception {
+    String signedInName = SIMPLE_USER.toUpperCase();
+    Room dm = stubPrivateChatOfUserSignedInAs(signedInName);
+    when(matrixService.getMatrixDMRoomsOfUser(SIMPLE_USER)).thenReturn(List.of(dm));
+    when(matrixService.canAccess(dm, SIMPLE_USER)).thenReturn(true);
+    when(matrixService.getById("!dm")).thenReturn(dm);
+    when(matrixService.getById("!dm:matrix.meeds.tn")).thenReturn(dm);
+    RequestPostProcessor signedInUser = signedInAs(signedInName);
+
+    mockMvc.perform(get(REST_PATH + "/dmRooms").with(signedInUser).param("user", signedInName))
+           .andExpect(status().isOk())
+           .andExpect(content().string("{\"@userTwo:matrix.meeds.tn\":[\"!dm:matrix.meeds.tn\"]}"));
+    mockMvc.perform(get(REST_PATH + "/dmRooms").with(signedInUser).param("user", "userTwo")).andExpect(status().isForbidden());
+
+    RoomEntity listedRoom = createRoomEntity(2);
+    listedRoom.setId("!dm:matrix.meeds.tn");
+    listedRoom.setDirectChat(true);
+    RoomList roomList = new RoomList();
+    roomList.setTotalUnreadMessages(2);
+    roomList.setRooms(List.of(listedRoom));
+    mockMvc.perform(post(REST_PATH + "/processRooms").with(signedInUser)
+                                                     .contentType(MediaType.APPLICATION_JSON)
+                                                     .content(asJsonString(roomList)))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.totalUnreadMessages").value(2))
+           .andExpect(jsonPath("$.rooms[0].dmMemberId").value("userTwo"));
+
+    mockMvc.perform(get(REST_PATH + "/byRoom").with(signedInUser).param("roomId", "!dm:matrix.meeds.tn"))
+           .andExpect(status().isOk())
+           .andExpect(content().string("idOfUserTwo"));
+    mockMvc.perform(get(REST_PATH + "/byRoomId").with(signedInUser).param("roomId", "!dm:matrix.meeds.tn"))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.dmMemberId").value("userTwo"));
+  }
+
+  /**
+   * The search, the read marker and the mute of a private chat take the stored
+   * name of the user, as the chat list does.
+   */
+  @Test
+  void aUserSignedInUnderAnotherCaseSearchesReadsAndMutesUnderTheirStoredName() throws Exception {
+    String signedInName = SIMPLE_USER.toUpperCase();
+    stubPrivateChatOfUserSignedInAs(signedInName);
+    RequestPostProcessor signedInUser = signedInAs(signedInName);
+
+    mockMvc.perform(get(REST_PATH + "/search").with(signedInUser).param("query", "hello")).andExpect(status().isOk());
+    verify(matrixService).searchChatMessages(eq(SIMPLE_USER), eq("hello"), isNull(), anyInt());
+
+    mockMvc.perform(post(REST_PATH + "/rooms/!dm:matrix.meeds.tn/read").with(signedInUser).param("eventId", "$evt"))
+           .andExpect(status().isNoContent());
+    verify(chatNotificationService).markRoomAsRead(SIMPLE_USER, "!dm:matrix.meeds.tn", "$evt", null);
+
+    mockMvc.perform(post(REST_PATH + "/muteRoom").with(signedInUser).param("roomId", "!dm:matrix.meeds.tn"))
+           .andExpect(status().isOk());
+    verify(chatNotificationService).toggleMutePrivateRoom(SIMPLE_USER, "!dm:matrix.meeds.tn");
+  }
+
+  private Room stubPrivateChatOfUserSignedInAs(String signedInName) {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    createUserIdentity(SIMPLE_USER);
+    createUserIdentity("userTwo");
+    Identity userTwo = identityManager.getOrCreateUserIdentity("userTwo");
+    userTwo.setId("idOfUserTwo");
+    userTwo.getProfile().setProperty(USER_MATRIX_ID, "userTwo");
+    Identity user = identityManager.getOrCreateUserIdentity(SIMPLE_USER);
+    when(identityManager.getOrCreateUserIdentity(signedInName)).thenReturn(user);
+    Room dm = new Room();
+    dm.setRoomId("!dm:matrix.meeds.tn");
+    dm.setFirstParticipant(SIMPLE_USER);
+    dm.setSecondParticipant("userTwo");
+    dm.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenReturn(dm);
+    return dm;
+  }
+
+  private static RequestPostProcessor signedInAs(String userName) {
+    return user(userName).password(TEST_PASSWORD).authorities(new SimpleGrantedAuthority("users"));
   }
 
   /**

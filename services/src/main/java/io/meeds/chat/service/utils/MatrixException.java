@@ -29,4 +29,8 @@ public class MatrixException extends RuntimeException {
     super(message);
   }
 
+  public MatrixException(String message, Throwable cause) {
+    super(message, cause);
+  }
+
 }
