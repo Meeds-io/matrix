@@ -71,6 +71,7 @@ import java.io.InputStream;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -389,7 +390,7 @@ class MatrixServiceTest extends MatrixBaseTest {
     dm.setSecondParticipant("ghost");
     ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
     // the access token is the JWT it was asked with, to tell whose it is
-    when(matrixHttpClient.getAccessToken(anyString(), any(Duration.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(matrixHttpClient.getAccessToken(anyString(), any(Instant.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
     List<Map<String, String>> refused = List.of(Map.of(),
                                                 Map.of(mary, "join"),
@@ -401,23 +402,23 @@ class MatrixServiceTest extends MatrixBaseTest {
                                                 Map.of(ghost, "join", mary, "join", john, "invite"),
                                                 Map.of(ghost, "join", mary, "invite", john, "knock"));
     for (Map<String, String> memberships : refused) {
-      when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Duration.class))).thenReturn(memberships);
+      when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Instant.class))).thenReturn(memberships);
       assertThrows(IllegalAccessException.class,
                    () -> matrixService.createDirectMessagingRoom(dm, "ghost"),
                    memberships.toString());
     }
-    when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Duration.class))).thenThrow(new HttpTimeoutException("timed out"));
+    when(matrixHttpClient.getRoomMemberships(eq(roomId), anyString(), any(Instant.class))).thenThrow(new HttpTimeoutException("timed out"));
     assertThrows(HttpTimeoutException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"));
     assertNull(matrixService.getDirectMessagingRoom("mary", "ghost"));
 
     doReturn(Map.of(ghost, "join", mary, "invite", john, "leave")).when(matrixHttpClient)
                                                                    .getRoomMemberships(eq(roomId),
                                                                                        anyString(),
-                                                                                       any(Duration.class));
+                                                                                       any(Instant.class));
     try {
       assertEquals(roomId, matrixService.createDirectMessagingRoom(dm, "ghost").getRoomId());
       ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
-      verify(matrixHttpClient, atLeastOnce()).getRoomMemberships(eq(roomId), token.capture(), any(Duration.class));
+      verify(matrixHttpClient, atLeastOnce()).getRoomMemberships(eq(roomId), token.capture(), any(Instant.class));
       String claims = new String(Base64.getUrlDecoder().decode(token.getValue().split("\\.")[1]), StandardCharsets.UTF_8);
       assertTrue(claims.contains("\"sub\":\"ghost\""), claims);
 
@@ -431,18 +432,53 @@ class MatrixServiceTest extends MatrixBaseTest {
       anotherRoom.setFirstParticipant("mary");
       anotherRoom.setSecondParticipant("ghost");
       assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(anotherRoom, "ghost"));
-      verify(matrixHttpClient, never()).getAccessToken(anyString(), any(Duration.class));
-      verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Duration.class));
+      verify(matrixHttpClient, never()).getAccessToken(anyString(), any(Instant.class));
+      verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Instant.class));
 
-      // nor is a room already in use
+      // nor is a room already recorded for another pair
       Room roomInUse = new Room();
-      roomInUse.setRoomId("!roomOfTheTw:matrix.exo.tn");
+      roomInUse.setRoomId(roomId);
       roomInUse.setFirstParticipant("ghost");
       roomInUse.setSecondParticipant("john");
       assertThrows(ObjectAlreadyExistsException.class, () -> matrixService.createDirectMessagingRoom(roomInUse));
     } finally {
       matrixService.deleteRoom(roomId);
     }
+  }
+
+  /**
+   * The sign-in and the reading of the members, done again when the access token
+   * is no longer valid, all end before the same time, 10 seconds after the
+   * request.
+   */
+  @Test
+  void createDirectMessagingRoomChecksTheRoomBeforeOneDeadline() throws Exception {
+    setMatrixId("ghost", "ghost");
+    setMatrixId("mary", "mary");
+    Room dm = new Room();
+    dm.setRoomId("!roomOfTheTwo:matrix.exo.tn");
+    dm.setFirstParticipant("ghost");
+    dm.setSecondParticipant("mary");
+    ExoCache<?, ?> userAccessTokensCache = (ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache");
+    userAccessTokensCache.clearCache();
+    clearInvocations(matrixHttpClient);
+    when(matrixHttpClient.getAccessToken(anyString(), any(Instant.class))).thenReturn("expired");
+    when(matrixHttpClient.getRoomMemberships(anyString(), anyString(), any(Instant.class))).thenThrow(new MatrixUnauthorizedException("expired"));
+
+    Instant start = Instant.now();
+    assertThrows(MatrixUnauthorizedException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"));
+    Instant end = Instant.now();
+    // the other tests expect no access token for this user
+    userAccessTokensCache.clearCache();
+
+    ArgumentCaptor<Instant> deadlines = ArgumentCaptor.forClass(Instant.class);
+    verify(matrixHttpClient, times(2)).getAccessToken(anyString(), deadlines.capture());
+    verify(matrixHttpClient, times(2)).getRoomMemberships(anyString(), anyString(), deadlines.capture());
+    Instant deadline = deadlines.getValue();
+    assertEquals(List.of(deadline, deadline, deadline, deadline), deadlines.getAllValues());
+    assertFalse(deadline.isBefore(start.plusSeconds(10)));
+    assertFalse(deadline.isAfter(end.plusSeconds(10)));
+    assertNull(matrixService.getDirectMessagingRoom("mary", "ghost"));
   }
 
   /**
@@ -455,9 +491,9 @@ class MatrixServiceTest extends MatrixBaseTest {
     matrixService.linkSpaceToMatrixRoom(987654361L, "!roomNotJoined", RoomStatus.ENABLED);
     ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
     clearInvocations(matrixHttpClient);
-    when(matrixHttpClient.getAccessToken(anyString(), any(Duration.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    when(matrixHttpClient.getAccessToken(anyString(), any(Instant.class))).thenAnswer(invocation -> invocation.getArgument(0));
     // the chat server lists no member to a user who is not in the room
-    when(matrixHttpClient.getRoomMemberships(anyString(), anyString(), any(Duration.class))).thenReturn(Map.of());
+    when(matrixHttpClient.getRoomMemberships(anyString(), anyString(), any(Instant.class))).thenReturn(Map.of());
     try {
       for (String roomId : List.of("!roomNotJoined:matrix.exo.tn", "!roomNot:matrix.exo.tn", "!noSuchRoom:matrix.exo.tn")) {
         Room dm = new Room();
@@ -466,7 +502,7 @@ class MatrixServiceTest extends MatrixBaseTest {
         dm.setSecondParticipant("mary");
         assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(dm, "ghost"), roomId);
       }
-      verify(matrixHttpClient, times(3)).getRoomMemberships(anyString(), anyString(), any(Duration.class));
+      verify(matrixHttpClient, times(3)).getRoomMemberships(anyString(), anyString(), any(Instant.class));
       assertNull(matrixService.getDirectMessagingRoom("mary", "ghost"));
     } finally {
       matrixService.deleteRoom("!roomNotJoined");
@@ -496,7 +532,7 @@ class MatrixServiceTest extends MatrixBaseTest {
     unknownUser.setFirstParticipant("ghost");
     unknownUser.setSecondParticipant("nobodyHere");
     assertThrows(IllegalAccessException.class, () -> matrixService.createDirectMessagingRoom(unknownUser, "ghost"));
-    verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Duration.class));
+    verify(matrixHttpClient, never()).getRoomMemberships(anyString(), anyString(), any(Instant.class));
   }
 
   @Test
@@ -1358,6 +1394,10 @@ class MatrixServiceTest extends MatrixBaseTest {
     assertThrows(MatrixUnauthorizedException.class, () -> matrixService.callAsUserOrThrow("dragon", timeout, token -> {
       throw new MatrixUnauthorizedException("rejected again");
     }));
+
+    // without a timeout, the login is not bounded
+    ((ExoCache<?, ?>) ReflectionTestUtils.getField(matrixService, "userAccessTokensCache")).clearCache();
+    assertEquals(accessToken, matrixService.callAsUserOrThrow("dragon", null, token -> token));
 
     Identity ghost = identityManager.getOrCreateUserIdentity("ghost");
     ghost.getProfile().setProperty(USER_MATRIX_ID, "");

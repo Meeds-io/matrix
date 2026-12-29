@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -1596,6 +1597,49 @@ class MatrixHttpClientTest {
                               times(2));
   }
 
+  /**
+   * With a deadline, each request takes at most the time left, and the login
+   * waits after a 429 only when the wait ends before the deadline.
+   */
+  @Test
+  void loginEndsBeforeItsDeadline() throws Exception {
+    HttpResponse limited = mock(HttpResponse.class);
+    when(limited.statusCode()).thenReturn(429);
+    when(limited.body()).thenReturn("{\"retry_after_ms\":50}");
+    HttpResponse granted = mock(HttpResponse.class);
+    when(granted.statusCode()).thenReturn(200);
+    when(granted.body()).thenReturn("{\"access_token\":\"boundedToken\"}");
+    ArgumentCaptor<Duration> timeouts = ArgumentCaptor.forClass(Duration.class);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), any()))
+                      .thenReturn(limited, granted, limited);
+
+    assertEquals("boundedToken", matrixHttpClient.getAccessToken(jwtToken, Instant.now().plus(TIMEOUT)));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(contains("/login"), eq(""), contains(jwtToken), timeouts.capture()),
+                              times(2));
+    Duration first = timeouts.getAllValues().get(0);
+    Duration second = timeouts.getAllValues().get(1);
+    assertTrue(isWithinTimeout(first), first.toString());
+    assertTrue(second.compareTo(first.minusMillis(50)) <= 0, first + " then " + second);
+
+    // the wait would end after the deadline
+    when(limited.body()).thenReturn("{\"retry_after_ms\":60000}");
+    assertTimeout(Duration.ofSeconds(1),
+                  () -> assertThrows(MatrixException.class,
+                                     () -> matrixHttpClient.getAccessToken(jwtToken, Instant.now().plus(TIMEOUT))));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), any()), times(3));
+
+    // no time is left: the server is not asked
+    Instant past = Instant.now().minusMillis(1);
+    assertThrows(HttpTimeoutException.class, () -> matrixHttpClient.getAccessToken(jwtToken, past));
+    assertThrows(HttpTimeoutException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, past));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedPostRequest(anyString(), anyString(), anyString(), any()), times(3));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any()), never());
+  }
+
+  private static boolean isWithinTimeout(Duration timeout) {
+    return timeout.isPositive() && timeout.compareTo(TIMEOUT) <= 0;
+  }
+
   /** A 429 asking for a minute is waited for five seconds at most. */
   @Test
   void boundedLoginCapsTheRateLimitWait() {
@@ -1925,12 +1969,13 @@ class MatrixHttpClientTest {
   }
 
   /**
-   * The members of a room are read as the given account, within the timeout,
+   * The members of a room are read as the given account, before the deadline,
    * the room id encoded in the path in each of its stored shapes.
    */
   @Test
   void getRoomMemberships() throws Exception {
-    // a /members answer written by hand
+    // a /members answer written by hand, the recorded one is replayed by
+    // MatrixHttpClientSynapseRecordingTest
     when(responseOK.body()).thenReturn("""
         {"chunk": [
           {"type": "m.room.member", "state_key": "@john:matrix.exo.com", "content": {"membership": "join"}},
@@ -1941,7 +1986,8 @@ class MatrixHttpClientTest {
     MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any()))
                       .thenReturn(responseOK);
 
-    Map<String, String> memberships = matrixHttpClient.getRoomMemberships("!legacyRoom", accessToken, TIMEOUT);
+    Instant deadline = Instant.now().plus(TIMEOUT);
+    Map<String, String> memberships = matrixHttpClient.getRoomMemberships("!legacyRoom", accessToken, deadline);
 
     assertEquals(Map.of("@john:matrix.exo.com",
                         "join",
@@ -1950,14 +1996,14 @@ class MatrixHttpClientTest {
                         "@paul:matrix.exo.com",
                         "leave"),
                  memberships);
-    matrixHttpClient.getRoomMemberships(ROOM_V12_ID, accessToken, TIMEOUT);
+    matrixHttpClient.getRoomMemberships(ROOM_V12_ID, accessToken, deadline);
     String roomsPath = "http://matrix:8008/_matrix/client/v3/rooms/";
-    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(roomsPath + "%21legacyRoom%3Amatrix.exo.com/members",
-                                                                     accessToken,
-                                                                     TIMEOUT));
-    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(roomsPath + "%21" + ROOM_V12_ID.substring(1) + "/members",
-                                                                     accessToken,
-                                                                     TIMEOUT));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(eq(roomsPath + "%21legacyRoom%3Amatrix.exo.com/members"),
+                                                                     eq(accessToken),
+                                                                     argThat(MatrixHttpClientTest::isWithinTimeout)));
+    MATRIX_HTTP_HELPER.verify(() -> HTTPHelper.sendBoundedGetRequest(eq(roomsPath + "%21" + ROOM_V12_ID.substring(1) + "/members"),
+                                                                     eq(accessToken),
+                                                                     argThat(MatrixHttpClientTest::isWithinTimeout)));
   }
 
   /**
@@ -1966,18 +2012,19 @@ class MatrixHttpClientTest {
    */
   @Test
   void getRoomMembershipsErrors() throws Exception {
+    Instant deadline = Instant.now().plus(TIMEOUT);
     HttpResponse response = mock(HttpResponse.class);
     MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedGetRequest(anyString(), anyString(), any())).thenReturn(response);
 
     for (int status : new int[] { 403, 404 }) {
       when(response.statusCode()).thenReturn(status);
-      assertTrue(matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT).isEmpty());
+      assertTrue(matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline).isEmpty());
     }
     when(response.statusCode()).thenReturn(401);
     assertThrows(MatrixUnauthorizedException.class,
-                 () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT));
+                 () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline));
     when(response.statusCode()).thenReturn(500);
-    assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, TIMEOUT));
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline));
   }
 
   /**

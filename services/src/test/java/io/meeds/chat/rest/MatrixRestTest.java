@@ -23,6 +23,7 @@ import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_SERVER_NAME;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -31,6 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
@@ -46,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.net.http.HttpTimeoutException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -110,6 +113,7 @@ import io.meeds.chat.service.MatrixService;
 import io.meeds.chat.service.MatrixSynchronizationService;
 import io.meeds.chat.service.utils.MatrixException;
 import io.meeds.chat.service.utils.MatrixRoomIdUtils;
+import io.meeds.chat.service.utils.MatrixUnauthorizedException;
 import io.meeds.chat.service.model.ChatSettingsEntity;
 import io.meeds.chat.service.model.LastMessage;
 import io.meeds.chat.service.model.Member;
@@ -123,6 +127,7 @@ import io.meeds.spring.web.security.PortalAuthenticationManager;
 import io.meeds.spring.web.security.WebSecurityConfiguration;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.ServletException;
 import lombok.SneakyThrows;
 
 @SpringBootTest(classes = { MatrixRest.class, PortalAuthenticationManager.class })
@@ -632,12 +637,84 @@ class MatrixRestTest {
     doThrow(new ObjectAlreadyExistsException("already recorded")).when(matrixService)
                                                                  .createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
     createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isConflict());
-    doThrow(new MatrixException("unavailable")).when(matrixService)
-                                               .createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
-    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isServiceUnavailable());
-
     when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, false, true, List.of()));
     createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isForbidden());
+  }
+
+  /**
+   * A record answers 503 when the chat server could not be asked about the room,
+   * and 500 on any other failure, without the text of the exception.
+   */
+  @Test
+  void createDirectMessagingRoomAnswers503WhenTheChatServerCannotBeAsked() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    String notRecorded = "The direct messaging room could not be recorded";
+    for (Exception failure : List.of(new HttpTimeoutException("timed out"),
+                                     new MatrixException("unavailable"),
+                                     new MatrixUnauthorizedException("rejected"),
+                                     new InterruptedException("interrupted"))) {
+      doThrow(failure).when(matrixService).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+      createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isServiceUnavailable())
+                                                                              .andExpect(status().reason(notRecorded));
+      assertEquals(failure instanceof InterruptedException, Thread.interrupted(), failure.toString());
+    }
+
+    doThrow(new IllegalStateException("not saved")).when(matrixService).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+    createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo").andExpect(status().isInternalServerError())
+                                                                            .andExpect(status().reason(notRecorded));
+
+    // the room is recorded, its answer can't be built
+    Room recordedRoom = new Room();
+    recordedRoom.setRoomId("!dm:matrix.meeds.tn");
+    doReturn(recordedRoom).when(matrixService).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenThrow(new MatrixException("answer not built"));
+    ServletException notAnswered = assertThrows(ServletException.class,
+                                                () -> createDirectMessagingRoom("!dm:matrix.meeds.tn", SIMPLE_USER, "userTwo"));
+    assertEquals("answer not built", notAnswered.getRootCause().getMessage());
+  }
+
+  /**
+   * A user signed in under another case of their name records and reads their
+   * private chat, under the names the platform stores.
+   */
+  @Test
+  void aUserSignedInUnderAnotherCaseRecordsAndReadsTheirPrivateChat() throws Exception {
+    when(matrixService.loadChatSettings()).thenReturn(new ChatSettingsEntity(true, true, true, List.of()));
+    createUserIdentity(SIMPLE_USER);
+    createUserIdentity("userTwo");
+    Identity user = identityManager.getOrCreateUserIdentity(SIMPLE_USER);
+    String signedInName = SIMPLE_USER.toUpperCase();
+    when(identityManager.getOrCreateUserIdentity(signedInName)).thenReturn(user);
+    Room dm = new Room();
+    dm.setRoomId("!dm:matrix.meeds.tn");
+    dm.setFirstParticipant(SIMPLE_USER);
+    dm.setSecondParticipant("userTwo");
+    dm.setStatus(RoomStatus.ENABLED.name());
+    when(matrixService.createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER))).thenReturn(dm);
+    when(matrixService.getById("!dm:matrix.meeds.tn", true)).thenReturn(dm);
+    when(matrixService.getDirectMessagingRoom(SIMPLE_USER, "userTwo")).thenReturn(dm);
+    RequestPostProcessor signedInUser = user(signedInName).password(TEST_PASSWORD).authorities(new SimpleGrantedAuthority("users"));
+
+    for (String participant : List.of(SIMPLE_USER, signedInName)) {
+      Room room = new Room();
+      room.setRoomId("!dm:matrix.meeds.tn");
+      room.setFirstParticipant(participant);
+      room.setSecondParticipant("userTwo");
+      mockMvc.perform(post(REST_PATH).with(signedInUser).contentType(MediaType.APPLICATION_JSON).content(asJsonString(room)))
+             .andExpect(status().isOk());
+      mockMvc.perform(get(REST_PATH + "/dmRoom").with(signedInUser)
+                                                .param("firstParticipant", participant)
+                                                .param("secondParticipant", "userTwo"))
+             .andExpect(status().isOk())
+             .andExpect(jsonPath("$.id").value("!dm:matrix.meeds.tn"));
+    }
+    verify(matrixService, times(2)).createDirectMessagingRoom(any(Room.class), eq(SIMPLE_USER));
+
+    // the private chat of two other users is not theirs
+    mockMvc.perform(get(REST_PATH + "/dmRoom").with(signedInUser)
+                                              .param("firstParticipant", "userOne")
+                                              .param("secondParticipant", "userTwo"))
+           .andExpect(status().isForbidden());
   }
 
   /**

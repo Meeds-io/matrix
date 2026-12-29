@@ -107,8 +107,12 @@ public class MatrixService {
 
   public static final String             CHAT_APPLICATION_ID       = "chat";
 
-  /** The time the chat server has to answer the members of a room. */
-  private static final Duration          ROOM_MEMBERS_TIMEOUT      = Duration.ofSeconds(10);
+  /**
+   * The time the chat server has for the whole check of a room to record: the
+   * sign-in of the user and its wait when the sign-ins are limited, the reading
+   * of the members, and both again when the access token is no longer valid.
+   */
+  private static final Duration          ROOM_CHECK_TIMEOUT        = Duration.ofSeconds(10);
 
   private static final String            NOT_THE_ROOM_OF_THE_TWO   = "The room is not a direct messaging room of these two users";
 
@@ -765,6 +769,8 @@ public class MatrixService {
    * Records the direct messaging room of two users for one of them, once the
    * chat server shows, read as that user, a room they are joined to, the other
    * one is joined or invited to, and no one else is joined, invited or knocking.
+   * The calls to the chat server share one deadline: at worst, the caller waits 10
+   * seconds for them all.
    *
    * @param directMessagingRoom the room to record, with its two participants
    * @param userName the participant who records it
@@ -787,12 +793,13 @@ public class MatrixService {
     // the pair is checked before the sign-in to the chat server and again before
     // the save, the room id once the chat server has shown the members
     checkPairNotRecorded(directMessagingRoom);
-    Map<String, String> memberships =
-                                    callAsUserOrThrow(userName,
-                                                      ROOM_MEMBERS_TIMEOUT,
-                                                      accessToken -> matrixHttpClient.getRoomMemberships(directMessagingRoom.getRoomId(),
-                                                                                                         accessToken,
-                                                                                                         ROOM_MEMBERS_TIMEOUT));
+    Instant deadline = Instant.now().plus(ROOM_CHECK_TIMEOUT);
+    Map<String, String> memberships = signInAndCall(userName,
+                                                    null,
+                                                    jwtToken -> matrixHttpClient.getAccessToken(jwtToken, deadline),
+                                                    accessToken -> matrixHttpClient.getRoomMemberships(directMessagingRoom.getRoomId(),
+                                                                                                       accessToken,
+                                                                                                       deadline));
     if (!isRoomOfTheTwo(memberships, getUserFullMatrixID(userMatrixId), getUserFullMatrixID(otherMatrixId))) {
       throw new IllegalAccessException(NOT_THE_ROOM_OF_THE_TWO);
     }
@@ -1749,24 +1756,23 @@ public class MatrixService {
    * @return the user's Matrix access token, or {@code null}
    */
   private String getUserAccessToken(String userName, boolean forceRefresh) throws JsonException, IOException, InterruptedException {
-    return getUserAccessToken(userName, null, forceRefresh, null);
+    return getUserAccessToken(userName, null, forceRefresh, matrixHttpClient::getAccessToken);
   }
 
   /**
    * Returns a Matrix access token for the given Meeds user like
-   * {@link #getUserAccessToken(String, boolean)}; a login it needs is bounded
-   * by {@code timeout}, unbounded when null.
+   * {@link #getUserAccessToken(String, boolean)}, with the given sign-in.
    *
    * @param userName the Meeds username
    * @param knownMatrixId the user's Matrix id, null to read it from the profile
    * @param forceRefresh whether to bypass the cache and mint a new token
-   * @param timeout the login request timeout, null for none
+   * @param signIn the sign-in to use when there is no cached token
    * @return the user's Matrix access token, or {@code null}
    */
   private String getUserAccessToken(String userName,
                                     String knownMatrixId,
                                     boolean forceRefresh,
-                                    Duration timeout) throws JsonException, IOException, InterruptedException {
+                                    MatrixSignIn signIn) throws JsonException, IOException, InterruptedException {
     if (!forceRefresh) {
       String cachedToken = userAccessTokensCache.get(userName);
       if (StringUtils.isNotBlank(cachedToken)) {
@@ -1779,8 +1785,7 @@ public class MatrixService {
     }
     String matrixLocalPart = extractUserId(matrixId);
     String jwtToken = getJWTSessionToken(matrixLocalPart);
-    String accessToken = timeout == null ? matrixHttpClient.getAccessToken(jwtToken)
-                                         : matrixHttpClient.getAccessToken(jwtToken, timeout);
+    String accessToken = signIn.getAccessToken(jwtToken);
     if (StringUtils.isNotBlank(accessToken)) {
       userAccessTokensCache.put(userName, accessToken);
     }
@@ -1827,7 +1832,7 @@ public class MatrixService {
    *
    * @param <T> the operation result type
    * @param userName the Meeds username acting
-   * @param timeout the login request timeout
+   * @param timeout the login request timeout, null for none
    * @param operation the operation to run with a valid access token
    * @return the operation result
    * @throws MatrixException when the user has no Matrix account
@@ -1846,7 +1851,7 @@ public class MatrixService {
    * @param <T> the operation result type
    * @param userName the Meeds username acting
    * @param matrixId the user's Matrix id, null to read it from the profile
-   * @param timeout the login request timeout
+   * @param timeout the login request timeout, null for none
    * @param operation the operation to run with a valid access token
    * @return the operation result
    * @throws MatrixException when the user has no Matrix account
@@ -1856,7 +1861,24 @@ public class MatrixService {
                                  String matrixId,
                                  Duration timeout,
                                  MatrixUserCall<T> operation) throws Exception { // NOSONAR
-    String accessToken = getUserAccessToken(userName, matrixId, false, timeout);
+    return signInAndCall(userName,
+                         matrixId,
+                         jwtToken -> timeout == null ? matrixHttpClient.getAccessToken(jwtToken)
+                                                     : matrixHttpClient.getAccessToken(jwtToken, timeout),
+                         operation);
+  }
+
+  /** A sign-in to the chat server with the JWT of a user. */
+  @FunctionalInterface
+  private interface MatrixSignIn {
+    String getAccessToken(String jwtToken) throws JsonException, IOException, InterruptedException;
+  }
+
+  private <T> T signInAndCall(String userName,
+                              String matrixId,
+                              MatrixSignIn signIn,
+                              MatrixUserCall<T> operation) throws Exception { // NOSONAR
+    String accessToken = getUserAccessToken(userName, matrixId, false, signIn);
     if (StringUtils.isBlank(accessToken)) {
       throw new MatrixException("User " + userName + " has no Matrix account");
     }
@@ -1864,7 +1886,7 @@ public class MatrixService {
       return operation.call(accessToken);
     } catch (MatrixUnauthorizedException unauthorized) {
       LOG.debug("Matrix access token for user {} is no longer valid, refreshing and retrying", userName);
-      String refreshedToken = getUserAccessToken(userName, matrixId, true, timeout);
+      String refreshedToken = getUserAccessToken(userName, matrixId, true, signIn);
       if (StringUtils.isBlank(refreshedToken)) {
         throw new MatrixException("User " + userName + " has no Matrix account");
       }

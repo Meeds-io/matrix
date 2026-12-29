@@ -31,7 +31,9 @@ import io.meeds.chat.service.ChatNotificationService;
 import io.meeds.chat.service.MatrixAgentPusherService;
 import io.meeds.chat.service.MatrixSynchronizationService;
 import io.meeds.chat.service.utils.AsyncTaskUtils;
+import io.meeds.chat.service.utils.MatrixException;
 import io.meeds.chat.service.utils.MatrixRoomIdUtils;
+import io.meeds.chat.service.utils.MatrixUnauthorizedException;
 import io.meeds.chat.service.model.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -75,6 +77,7 @@ import org.springframework.security.access.annotation.Secured;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.util.*;
 import javax.crypto.SecretKey;
 
@@ -173,14 +176,16 @@ public class MatrixRest implements ResourceContainer {
                                            @RequestParam(name = "secondParticipant")
                                            String secondParticipant) {
     preventCaching(response);
-    String currentUser = request.getRemoteUser();
     if (StringUtils.isBlank(firstParticipant) || StringUtils.isBlank(secondParticipant)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the ids of the participants should not be null");
     }
-    if (!StringUtils.equals(currentUser, firstParticipant) && !StringUtils.equals(currentUser, secondParticipant)) {
+    String currentUser = storedUserName(request.getRemoteUser());
+    String firstUser = storedUserName(firstParticipant);
+    String secondUser = storedUserName(secondParticipant);
+    if (!StringUtils.equals(currentUser, firstUser) && !StringUtils.equals(currentUser, secondUser)) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can get a direct messaging room");
     }
-    Room directMessagingRoom = matrixService.getDirectMessagingRoom(firstParticipant, secondParticipant);
+    Room directMessagingRoom = matrixService.getDirectMessagingRoom(firstUser, secondUser);
     if (directMessagingRoom != null) {
       return buildRoomEntityFromRoom(directMessagingRoom, currentUser);
     } else {
@@ -211,7 +216,7 @@ public class MatrixRest implements ResourceContainer {
     }
     room.setFirstParticipant(storedUserName(room.getFirstParticipant()));
     room.setSecondParticipant(storedUserName(room.getSecondParticipant()));
-    String currentUserName = request.getRemoteUser();
+    String currentUserName = storedUserName(request.getRemoteUser());
     if (!StringUtils.equals(currentUserName, room.getFirstParticipant())
         && !StringUtils.equals(currentUserName, room.getSecondParticipant())) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can record a direct messaging room");
@@ -222,8 +227,21 @@ public class MatrixRest implements ResourceContainer {
     if (!this.matrixService.loadChatSettings().isPrivateRoomsEnabled()) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chat private rooms are deactivated in the system");
     }
+    Room recordedRoom = recordDirectMessagingRoom(room, currentUserName);
+    return buildRoomEntityFromRoom(recordedRoom, currentUserName);
+  }
+
+  /**
+   * Records a direct messaging room, and answers 503 when the chat server could
+   * not be asked about it, 500 on any other failure.
+   *
+   * @param room the room, with its two participants
+   * @param userName the participant who records it
+   * @return the recorded room
+   */
+  private Room recordDirectMessagingRoom(Room room, String userName) {
     try {
-      return buildRoomEntityFromRoom(matrixService.createDirectMessagingRoom(room, currentUserName), currentUserName);
+      return matrixService.createDirectMessagingRoom(room, userName);
     } catch (ObjectAlreadyExistsException objectAlreadyExists) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, objectAlreadyExists.getMessage());
     } catch (IllegalAccessException e) {
@@ -231,9 +249,12 @@ public class MatrixRest implements ResourceContainer {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ROOM_NOT_RECORDED);
-    } catch (Exception e) {
-      LOG.warn("Could not record a direct messaging room", e);
+    } catch (IOException | MatrixException | MatrixUnauthorizedException e) {
+      LOG.warn("Could not check a direct messaging room on the chat server", e);
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ROOM_NOT_RECORDED);
+    } catch (Exception e) {
+      LOG.error("Could not record a direct messaging room", e);
+      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, ROOM_NOT_RECORDED);
     }
   }
 
