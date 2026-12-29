@@ -426,24 +426,14 @@ public class MatrixService {
   }
 
   /**
-   * Tells whether a room id is already in use on the platform.
-   * <p>
-   * Reads every recorded room id: the table holds a row per space and per
-   * direct message, and the caller is an administration act.
+   * Tells whether a room is recorded on the platform, for a space or for a
+   * direct message, whatever its status.
    *
-   * @param roomId the room id, as handed over by a caller
-   * @return true when the id is in use
+   * @param roomId the room id, with or without this server's name
+   * @return true when the room is recorded
    */
   public boolean isRoomIdInUse(String roomId) {
-    if (StringUtils.isBlank(roomId)) {
-      return false;
-    }
-    String lookupId = extractRoomId(roomId);
-    return matrixRoomStorage.getAllRoomIds()
-                            .stream()
-                            .filter(StringUtils::isNotBlank)
-                            .anyMatch(storedId -> StringUtils.startsWithIgnoreCase(roomId, extractRoomId(storedId))
-                                || StringUtils.startsWithIgnoreCase(storedId, lookupId));
+    return StringUtils.isNotBlank(roomId) && matrixRoomStorage.isRecorded(roomId);
   }
 
   /**

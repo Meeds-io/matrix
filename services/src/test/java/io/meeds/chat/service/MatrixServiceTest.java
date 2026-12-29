@@ -836,41 +836,19 @@ class MatrixServiceTest extends MatrixBaseTest {
       assertTrue(matrixService.isRoomIdInUse(disabledRoomLocalPart + ":matrix.exo.tn"));
       assertTrue(matrixService.isRoomIdInUse(roomV12Id));
 
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseDmX"));
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseDmX:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X"));
-      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse(disabledRoomLocalPart + "X"));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id + "X"));
-      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart + ":other.server"));
-
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUse"));
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUse:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseSpac"));
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseSpac:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse("!isRoomIdInUseD"));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id.substring(0, 20)));
-
-      assertTrue(matrixService.isRoomIdInUse(dmRoomId.toUpperCase()));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED"));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSED:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toUpperCase()));
-      assertTrue(matrixService.isRoomIdInUse(spaceRoomLocalPart.toLowerCase() + "x"));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPACEX:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse("!isroomidinusespac"));
-      assertTrue(matrixService.isRoomIdInUse("!ISROOMIDINUSESPAC:matrix.exo.tn"));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase()));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase() + "x"));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toLowerCase().substring(0, 20)));
-      assertTrue(matrixService.isRoomIdInUse(roomV12Id.toUpperCase().substring(0, 20)));
-
-      // ids not in use
-      assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEUNKNOWN"));
+      // another id is not in use
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseDmX:matrix.exo.tn"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseD:matrix.exo.tn"));
+      assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X"));
+      assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart + "X:matrix.exo.tn"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseSpac"));
+      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseSpac:matrix.exo.tn"));
+      assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart + ":other.server"));
+      assertFalse(matrixService.isRoomIdInUse(disabledRoomLocalPart + "X"));
+      assertFalse(matrixService.isRoomIdInUse(roomV12Id + "X"));
+      assertFalse(matrixService.isRoomIdInUse(roomV12Id.substring(0, 20)));
       assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown"));
       assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseUnknown:matrix.exo.tn"));
-      assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseSpaZ"));
       assertFalse(matrixService.isRoomIdInUse(""));
       assertFalse(matrixService.isRoomIdInUse(null));
     } finally {
@@ -881,9 +859,6 @@ class MatrixServiceTest extends MatrixBaseTest {
     }
     assertFalse(matrixService.isRoomIdInUse(dmRoomId));
     assertFalse(matrixService.isRoomIdInUse(spaceRoomLocalPart));
-    assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUseDmX"));
-    assertFalse(matrixService.isRoomIdInUse("!isRoomIdInUse"));
-    assertFalse(matrixService.isRoomIdInUse("!ISROOMIDINUSEDMX"));
   }
 
   /**

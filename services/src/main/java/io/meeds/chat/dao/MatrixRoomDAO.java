@@ -29,9 +29,6 @@ public interface MatrixRoomDAO extends JpaRepository<RoomEntity, Long> {
 
   public RoomEntity findByRoomId(String roomId);
 
-  @Query("SELECT m.roomId FROM MatrixRoom m WHERE m.roomId IS NOT NULL")
-  public List<String> findAllRoomIds();
-
   public RoomEntity findBySpaceId(Long spaceId);
 
   @Query("""

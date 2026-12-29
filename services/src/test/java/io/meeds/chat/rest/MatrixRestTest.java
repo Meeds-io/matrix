@@ -1382,11 +1382,14 @@ class MatrixRestTest {
 
     response.andExpect(status().isBadRequest());
 
+    // no space of that number
     when(spaceService.getSpaceById(1)).thenReturn(null);
+    when(spaceService.canViewSpace(null, SIMPLE_USER)).thenReturn(true);
     response = mockMvc.perform(get(REST_PATH + "/spaceChatSetting/1").with(simpleUser())
                                                                      .contentType(MediaType.APPLICATION_FORM_URLENCODED));
 
-    response.andExpect(status().isForbidden());
+    response.andExpect(status().isForbidden())
+            .andExpect(status().reason("Not allowed to access the chat of this space"));
 
     Space space = new Space();
     space.setId(1);
@@ -1440,10 +1443,13 @@ class MatrixRestTest {
     room.setStatus(RoomStatus.ENABLED.name());
     when(matrixService.getById("!spaceRoom", true)).thenReturn(room);
 
-    // a space the user cannot open
+    // no space of that number
+    when(spaceService.canViewSpace(null, SIMPLE_USER)).thenReturn(true);
     mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "9"))
            .andExpect(status().isForbidden())
            .andExpect(status().reason("Not allowed to access the chat of this space"));
+
+    // a space the user cannot open
     mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1"))
            .andExpect(status().isForbidden())
            .andExpect(status().reason("Not allowed to access the chat of this space"));
@@ -1466,6 +1472,24 @@ class MatrixRestTest {
     mockMvc.perform(get(REST_PATH + "/spaceRoom").with(simpleUser()).param("spaceId", "1"))
            .andExpect(status().isOk())
            .andExpect(jsonPath("$.status").value(RoomStatus.DISABLED.name()));
+  }
+
+  /**
+   * No cache keeps an answer of these addresses, a refusal included.
+   */
+  @Test
+  void theRefusalsOfTheRoomAddressesAreNotCached() throws Exception {
+    for (String address : List.of("?spaceId=9",
+                                  "/dmRoom?firstParticipant=userOne&secondParticipant=userTwo",
+                                  "/dmRooms?user=john",
+                                  "/byRoom?roomId=!noRoom:matrix.meeds.tn",
+                                  "/byRoomId?roomId=!noRoom:matrix.meeds.tn",
+                                  "/spaceRoom?spaceId=9",
+                                  "/spaceChatSetting/9")) {
+      mockMvc.perform(get(REST_PATH + address).with(simpleUser()))
+             .andExpect(status().is(address.startsWith("/byRoom") ? 404 : 403))
+             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    }
   }
 
   @Test
