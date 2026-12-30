@@ -329,7 +329,7 @@ export default {
       this.loginToMatrix();
     },
     showRoomMembers(space) {
-      window.require(['SHARED/spaceMembersDrawer'], drawer => {
+      this.$matrixUtils.requireOnDemand('SHARED/spaceMembersDrawer', drawer => {
         drawer.openSpaceMembers({
           space: space,
           isManager: space?.canEdit

@@ -103,3 +103,47 @@ export function scrollToBottomWhenStable(container, isActive, options = {}) {
   };
   requestAnimationFrame(tick);
 }
+
+// RequireJS keeps a module it could not load until it is forgotten
+function forgetFailedModules() {
+  const registry = window.require.s.contexts._.registry;
+  Object.keys(registry)
+    .filter(name => registry[name].error && registry[name].map.isDefine)
+    .forEach(name => window.require.undef(name));
+}
+
+// What the module still waits on and that nothing asks for anymore, at any depth
+function forgottenDependencies(module) {
+  const {registry, defined} = window.require.s.contexts._;
+  const visited = new Set();
+  const find = name => {
+    if (visited.has(name)) {
+      return [];
+    }
+    visited.add(name);
+    if (registry[name]) {
+      return registry[name].depMaps.flatMap(dependency => find(dependency.id));
+    }
+    return name === module || name in defined ? [] : [name];
+  };
+  return find(module);
+}
+
+/**
+ * Asks for a module the page does not hold. The modules that failed are forgotten, before the
+ * request and when it fails, and what was waiting on them is asked for again. RequireJS calls the
+ * callback of a failed request once a later one succeeds: the promise answers each request once.
+ *
+ * @param {string} module the name of the module
+ * @param {function} onLoaded called with the module
+ * @returns {void}
+ */
+export function requireOnDemand(module, onLoaded) {
+  forgetFailedModules();
+  new Promise((resolve, reject) => window.require([module, ...forgottenDependencies(module)], resolve, error => {
+    forgetFailedModules();
+    reject(error);
+  }))
+    .then(onLoaded, error => console.error(`Could not load ${module}`, error))
+    .catch(error => console.error(`Error after ${module} was loaded`, error));
+}

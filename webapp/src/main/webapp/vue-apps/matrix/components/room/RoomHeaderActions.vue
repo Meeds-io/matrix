@@ -267,7 +267,8 @@ export default {
       }
     },
     editSpace() {
-      window.require(['SHARED/spaceForm'], drawer => drawer.edit(this.space?.id));
+      const spaceId = this.space?.id;
+      this.$matrixUtils.requireOnDemand('SHARED/spaceForm', drawer => drawer.edit(spaceId));
     },
     showMembers() {
       this.$root.$emit('show-room-members', this.space);
