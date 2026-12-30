@@ -295,8 +295,9 @@ export default {
         this.$emit('scroll-to-end');
       } catch (error) {
         console.error('Failed to send message:', error);
-        // not in another room, nor in the edit of another message
-        if (this.room?.id === room.id && (!this.messageToEdit || this.messageToEdit === messageToEdit)) {
+        this.$root.$emit('alert-message', this.$t('matrix.chat.message.send.error'), 'error');
+        // only where it was written: the same room, the same reply and the same edit
+        if (this.room?.id === room.id && this.targetReplyMessage === targetReplyMessage && this.messageToEdit === messageToEdit) {
           this.restoreInput(sentNodes);
         }
       } finally {
@@ -309,7 +310,9 @@ export default {
       if (!composer) {
         return;
       }
-      composer.prepend(...sentNodes);
+      // on a line of its own when something was written meanwhile
+      const lineBreak = composer.innerText.trim() ? [document.createElement('br')] : [];
+      composer.prepend(...sentNodes, ...lineBreak);
       this.messageContent = composer.innerText;
       this.resizeComposerArea();
       if (this.isInputFocused) {
@@ -333,7 +336,7 @@ export default {
         return listed.matrixId;
       }
       // the server is asked about a user the room holds no chat id for. Only its 404 says that none is recorded:
-      // any other failure stops the send, which puts the text and its mentions back in the input
+      // any other failure stops the send
       return this.$matrixService.getMatrixIdOfUser(userName).catch(error => {
         if (error.status === 404) {
           return null;
