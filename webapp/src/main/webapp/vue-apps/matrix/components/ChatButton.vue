@@ -183,7 +183,10 @@ export default {
   mounted() {
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.has('roomId') && urlParams.get('roomId')) {
-      this.$matrixService.getRoomById(urlParams.get('roomId')).then(room => this.openRoom(room));
+      // no room when the platform answers 404: the page opens without a conversation
+      this.$matrixService.getRoomById(urlParams.get('roomId'))
+        .then(room => room && this.openRoom(room))
+        .catch(error => console.error('Error opening the chat room of the page address', error));
     }
     this.$nextTick().then(() => {
       this.$matrixService.registerUserToken();
@@ -709,7 +712,11 @@ export default {
         const updatedRooms = [...this.rooms];
         updatedRooms[updatedRoomIndex] = {
           ...updatedRoom,
-          lastMessageContent: await this.buildLastReactionMessageContent(user_id, emojiKey, targetMessageBody, updatedRoom),
+          // null when the target was not looked up: the row keeps the text
+          // that RoomLastMessage builds from the room's messages
+          lastMessageContent: targetMessageBody === null
+            ? updatedRoom.lastMessageContent
+            : await this.buildLastReactionMessageContent(user_id, emojiKey, targetMessageBody, updatedRoom),
           updated: message.origin_server_ts,
         };
         this.rooms = updatedRooms;

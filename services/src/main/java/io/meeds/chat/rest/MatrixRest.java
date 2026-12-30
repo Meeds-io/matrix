@@ -432,7 +432,8 @@ public class MatrixRest implements ResourceContainer {
   @Secured("users")
   @Operation(summary = "Get the room by Id", method = "GET", description = "Get the room by Id")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "404", description = "User not found"),
+      @ApiResponse(responseCode = "400", description = "The room Id is missing"),
+      @ApiResponse(responseCode = "404", description = "The room doesn't exist or the user cannot access it"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public ResponseEntity<RoomEntity> getRoomById(HttpServletRequest request,
                                                 @Parameter(description = "The room Id")
@@ -444,7 +445,7 @@ public class MatrixRest implements ResourceContainer {
     String userName = request.getRemoteUser();
     Room room = matrixService.getById(roomId);
     if (room == null || !matrixService.canAccess(room, userName)) {
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
     RoomEntity roomEntity = buildRoomEntityFromRoom(room, userName);
     return ResponseEntity.ok().body(roomEntity);

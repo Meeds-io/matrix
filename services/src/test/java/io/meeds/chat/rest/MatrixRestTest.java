@@ -412,7 +412,7 @@ class MatrixRestTest {
     ResultActions response = mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser())
                                                                          .contentType(MediaType.APPLICATION_JSON)
                                                                          .param("roomId", roomId));
-    response.andExpect(status().isForbidden());
+    response.andExpect(status().isNotFound());
 
     Room room = new Room();
     room.setRoomId(roomId);
@@ -429,6 +429,39 @@ class MatrixRestTest {
                                                                           .contentType(MediaType.APPLICATION_JSON)
                                                                           .param("roomId", roomId));
     response1.andExpect(status().isOk());
+  }
+
+  /**
+   * A room the platform has no enabled chat room for, and a room the user
+   * cannot access, are answered 404, and any other room 200 with the room.
+   */
+  @Test
+  void getRoomByIdAnswersNotFoundForAnUnknownRoomAndWithoutAccessAndOkOtherwise() throws Exception {
+    String unknownRoomId = "!unknownRoom:matrix.meeds.tn";
+    String refusedRoomId = "!refusedRoom:matrix.meeds.tn";
+    String accessibleRoomId = "!accessibleRoom:matrix.meeds.tn";
+    Room refusedRoom = new Room();
+    refusedRoom.setRoomId(refusedRoomId);
+    refusedRoom.setSpaceId(1L);
+    when(matrixService.getById(refusedRoomId)).thenReturn(refusedRoom);
+    when(matrixService.canAccess(refusedRoom, SIMPLE_USER)).thenReturn(false);
+    Room accessibleRoom = new Room();
+    accessibleRoom.setRoomId(accessibleRoomId);
+    accessibleRoom.setSpaceId(1L);
+    when(matrixService.getById(accessibleRoomId)).thenReturn(accessibleRoom);
+    when(matrixService.getById("!accessibleRoom", true)).thenReturn(accessibleRoom);
+    when(matrixService.canAccess(accessibleRoom, SIMPLE_USER)).thenReturn(true);
+
+    mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser()).param("roomId", unknownRoomId))
+           .andExpect(status().isNotFound());
+    verify(matrixService, never()).canAccess(nullable(Room.class), anyString());
+
+    mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser()).param("roomId", refusedRoomId))
+           .andExpect(status().isNotFound());
+    verify(matrixService).canAccess(refusedRoom, SIMPLE_USER);
+    mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser()).param("roomId", accessibleRoomId))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.id").value(accessibleRoomId));
   }
 
   /**
@@ -748,7 +781,7 @@ class MatrixRestTest {
     response = mockMvc.perform(get(REST_PATH + "/byRoomId").with(simpleUser())
                                                            .param("roomId", "!roomIdentifier")
                                                            .contentType(MediaType.APPLICATION_JSON));
-    response.andExpect(status().isForbidden());
+    response.andExpect(status().isNotFound());
 
     Room room = new Room();
     room.setRoomId("!testRoom:matrix.meeds.tn");
