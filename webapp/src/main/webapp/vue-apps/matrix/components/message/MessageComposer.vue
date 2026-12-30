@@ -124,7 +124,9 @@ export default {
       typingTimeout: null,
       mentioningInProgress: false,
       isSending: false,
-      sendingTypingTimeout: null
+      sendingTypingTimeout: null,
+      // changes when the input is reset, or when a reply or an edit starts or is closed
+      compositionId: 0
     };
   },
   props: {
@@ -192,6 +194,7 @@ export default {
       if (this.room?.id !== roomId) {
         return;
       }
+      this.compositionId++;
       this.messageToEdit = null;
       this.$refs.messageComposerArea.innerHTML = '';
       this.targetReplyMessage = {
@@ -207,6 +210,7 @@ export default {
         return;
       }
       const composerArea = this.$refs.messageComposerArea;
+      this.compositionId++;
       this.targetReplyMessage = null;
       this.messageToEdit = message;
       const messageContent = message.formattedMessage || message.content.formatted_body
@@ -242,6 +246,7 @@ export default {
       const content = composer.cloneNode(true);
       const targetReplyMessage = this.targetReplyMessage;
       const messageToEdit = this.messageToEdit;
+      const compositionId = this.compositionId;
       this.resetInput();
       this.mentioningInProgress = false;
 
@@ -286,18 +291,16 @@ export default {
         }
 
         // only the reply or the edit that was sent is over: one started meanwhile stays
-        if (this.targetReplyMessage === targetReplyMessage) {
+        if (this.compositionId === compositionId) {
           this.targetReplyMessage = null;
-        }
-        if (this.messageToEdit === messageToEdit) {
           this.messageToEdit = null;
         }
         this.$emit('scroll-to-end');
       } catch (error) {
         console.error('Failed to send message:', error);
         this.$root.$emit('alert-message', this.$t('matrix.chat.message.send.error'), 'error');
-        // only where it was written: the same room, the same reply and the same edit
-        if (this.room?.id === room.id && this.targetReplyMessage === targetReplyMessage && this.messageToEdit === messageToEdit) {
+        // only where it was written: the same room, the input not reset, no reply nor edit started or closed since
+        if (this.room?.id === room.id && this.compositionId === compositionId) {
           this.restoreInput(sentNodes);
         }
       } finally {
@@ -378,6 +381,7 @@ export default {
       }
     },
     resetComposer() {
+      this.compositionId++;
       if (!this.$refs.messageComposerArea) {
         return;
       }
@@ -625,10 +629,12 @@ export default {
       this.$emit('mark-room-as-read', this.room?.id);
     },
     cancelReply() {
+      this.compositionId++;
       this.targetReplyMessage = null;
       this.$refs?.messageComposerArea?.focus();
     },
     cancelEditMessage() {
+      this.compositionId++;
       this.messageToEdit = null;
       this.$refs.messageComposerArea.innerHTML = '';
       this.$refs?.messageComposerArea?.focus();
