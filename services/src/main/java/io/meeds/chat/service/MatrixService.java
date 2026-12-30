@@ -1468,6 +1468,18 @@ public class MatrixService {
   }
 
   /**
+   * Tells whether a user has a chat account, or gets one once the chat server is
+   * available: the chat is turned on and the user may have an account.
+   *
+   * @param userName the user name
+   * @return true when a chat account is recorded for the user or would be created
+   * @throws Exception when the user's memberships cannot be read
+   */
+  public boolean hasOrMayGetChatAccount(String userName) throws Exception { // NOSONAR
+    return StringUtils.isNotBlank(getMatrixIdForUser(userName)) || (isChatFeatureEnabled() && isChatUser(userName));
+  }
+
+  /**
    * Lists the groups of the account kinds the add-ons declare.
    *
    * @return the groups' ids, never null

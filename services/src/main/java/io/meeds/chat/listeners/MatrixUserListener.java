@@ -109,7 +109,7 @@ public class MatrixUserListener extends UserEventListener {
       return;
     }
     if (!serverAvailable) {
-      LOG.error("Could not enable the chat account of the user {}", user.getUserName());
+      reportMissedEnabling(user.getUserName());
       return;
     }
     Identity userIdentity = identityManager.getOrCreateUserIdentity(user.getUserName());
@@ -139,6 +139,25 @@ public class MatrixUserListener extends UserEventListener {
       }
       // an enabled digital worker gets its pusher without waiting for the scheduled job
       agentPusherService.enqueueIfDesired(user.getUserName());
+    }
+  }
+
+  /**
+   * Logs an enabling the chat server isn't available for, of a user who has a
+   * chat account or would get one. The chat administrator's, and any on a
+   * platform with no chat server configured, is not logged.
+   */
+  private void reportMissedEnabling(String userName) {
+    if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))
+        || StringUtils.equals(PropertyManager.getProperty(MATRIX_ADMIN_USERNAME), userName)) {
+      return;
+    }
+    try {
+      if (matrixService.hasOrMayGetChatAccount(userName)) {
+        LOG.error("Could not enable the chat account of the user {}", userName);
+      }
+    } catch (Exception e) {
+      LOG.error("Could not enable the chat account of the user {}", userName, e);
     }
   }
 

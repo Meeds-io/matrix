@@ -745,22 +745,24 @@ public class MatrixHttpClient {
   }
 
   /**
-   * Logs a user in for the first time, once the account is created. With a
-   * timeout, a login that fails or isn't answered in time is logged and leaves
-   * the account created.
+   * Logs a user in for the first time, once the account is created. A login the
+   * server refuses is logged and leaves the account created. With a timeout, so
+   * does one that fails or isn't answered in time.
    */
   private void logInNewUser(Identity user, String matrixUserId, String password, Duration timeout) throws JsonException,
                                                                                                    IOException,
                                                                                                    InterruptedException {
     try {
-      authenticateUser(matrixUserId, password, timeout);
-      LOG.info("User {} authenticated successfully", user.getRemoteId());
+      if (StringUtils.isNotBlank(authenticateUser(matrixUserId, password, timeout))) {
+        LOG.info("User {} authenticated successfully", user.getRemoteId());
+        return;
+      }
     } catch (JsonException | IOException | RuntimeException e) {
       if (timeout == null) {
         throw e;
       }
-      LOG.error("The first login of the user {} failed, the chat account is created", user.getRemoteId());
     }
+    LOG.error("The first login of the user {} failed, the chat account is created", user.getRemoteId());
   }
 
   private String hmacUserProperties(String nonce, String userName, String password, boolean isAdmin) {

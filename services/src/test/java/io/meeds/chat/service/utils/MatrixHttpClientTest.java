@@ -37,6 +37,12 @@ import org.junit.jupiter.api.Test;
 import org.json.JSONObject;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -362,6 +368,45 @@ class MatrixHttpClientTest {
     } finally {
       Thread.interrupted();
     }
+  }
+
+  /** The first login is logged as done only when the server returns a token. */
+  @Test
+  void theFirstLoginIsLoggedAsDoneOnlyWithAToken() {
+    Identity identity = stubTheCreationOfAnAccount();
+    HttpResponse<String> refused = mock(HttpResponse.class);
+    when(refused.statusCode()).thenReturn(403);
+    HttpResponse<String> loggedIn = mock(HttpResponse.class);
+    when(loggedIn.statusCode()).thenReturn(200);
+    when(loggedIn.body()).thenReturn("{\"access_token\":\"thisIsAnAccessToken\"}");
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendBoundedPostRequest(endsWith("/login"), anyString(), anyString(), eq(TIMEOUT)))
+                      .thenReturn(responseTooManyRequests, refused, loggedIn);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendHttpPutRequest(anyString(), anyString(), anyString())).thenReturn(responseOK);
+    MATRIX_HTTP_HELPER.when(() -> HTTPHelper.sendHttpPostRequest(endsWith("/login"), anyString(), anyString()))
+                      .thenReturn(refused, loggedIn);
+    String done = "User userOne authenticated successfully";
+    String failed = "The first login of the user userOne failed, the chat account is created";
+
+    ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    Logger logger = (Logger) LoggerFactory.getLogger(MatrixHttpClient.class.toString());
+    Level level = logger.getLevel();
+    logger.setLevel(Level.INFO);
+    logger.addAppender(log);
+    try {
+      for (int logins = 0; logins < 3; logins++) {
+        assertEquals("userone", matrixHttpClient.createUserAccount(identity, "userone", accessToken, TIMEOUT));
+      }
+      for (int logins = 0; logins < 2; logins++) {
+        assertEquals("userone", matrixHttpClient.saveUserAccount(identity, "userone", true, accessToken));
+      }
+    } finally {
+      logger.detachAppender(log);
+      logger.setLevel(level);
+    }
+
+    assertEquals(List.of(failed, failed, done, failed, done),
+                 log.list.stream().map(ILoggingEvent::getFormattedMessage).filter(List.of(done, failed)::contains).toList());
   }
 
   private Identity stubTheCreationOfAnAccount() {

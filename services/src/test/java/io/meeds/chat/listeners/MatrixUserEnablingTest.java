@@ -21,6 +21,7 @@ package io.meeds.chat.listeners;
 import static io.meeds.chat.service.utils.MatrixConstants.CHAT_SETTINGS;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_ADMIN_USERNAME;
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_RESTRICTED_USERS_GROUP;
+import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_SERVER_URL;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -211,6 +213,56 @@ class MatrixUserEnablingTest extends MatrixBaseTest {
     assertEquals(1, countErrors(log, "enable98225h"));
     verifySaved(0);
     verify(matrixHttpClient, never()).createUserAccount(any(Identity.class), anyString(), anyString(), any());
+  }
+
+  /**
+   * With the chat server unavailable, only the enabling of a user who has a chat
+   * account, or would get one, is logged.
+   */
+  @Test
+  void anUnavailableChatServerIsReportedForTheUsersOfTheChatOnly() throws Exception {
+    createUser("enable98225i");
+    setMatrixId("enable98225i", "@off98225i:matrix.exo.tn");
+    organizationService.getUserHandler().setEnabled("enable98225i", false, false);
+    for (String userName : List.of("enable98225j", "enable98225k", "enable98225l", "enable98225m")) {
+      createDisabledUser(userName);
+    }
+    String serverUrl = PropertyManager.getProperty(MATRIX_SERVER_URL);
+    String administrator = PropertyManager.getProperty(MATRIX_ADMIN_USERNAME);
+    ListAppender<ILoggingEvent> log = captureLog();
+    ReflectionTestUtils.setField(matrixService, "serviceAvailable", false);
+    try {
+      settingService.set(Context.GLOBAL,
+                         Scope.APPLICATION,
+                         CHAT_SETTINGS,
+                         SettingValue.create(new ChatSettings(false, false, false).toString()));
+      enable("enable98225i");
+      enable("enable98225j");
+      settingService.remove(Context.GLOBAL, Scope.APPLICATION, CHAT_SETTINGS);
+
+      PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "/platform/chat98225");
+      enable("enable98225k");
+      PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "");
+
+      PropertyManager.setProperty(MATRIX_ADMIN_USERNAME, "enable98225l");
+      enable("enable98225l");
+      PropertyManager.setProperty(MATRIX_ADMIN_USERNAME, administrator);
+
+      PropertyManager.setProperty(MATRIX_SERVER_URL, "");
+      enable("enable98225m");
+    } finally {
+      settingService.remove(Context.GLOBAL, Scope.APPLICATION, CHAT_SETTINGS);
+      PropertyManager.setProperty(MATRIX_RESTRICTED_USERS_GROUP, "");
+      PropertyManager.setProperty(MATRIX_ADMIN_USERNAME, administrator);
+      PropertyManager.setProperty(MATRIX_SERVER_URL, serverUrl);
+      ReflectionTestUtils.setField(matrixService, "serviceAvailable", true);
+    }
+
+    assertEquals(1, countErrors(log, "enable98225i"), "a recorded account, the chat turned off");
+    assertEquals(0, countErrors(log, "enable98225j"), "no account, the chat turned off");
+    assertEquals(0, countErrors(log, "enable98225k"), "a user the chat does not serve");
+    assertEquals(0, countErrors(log, "enable98225l"), "the chat administrator");
+    assertEquals(0, countErrors(log, "enable98225m"), "no chat server configured");
   }
 
   private ListAppender<ILoggingEvent> captureLog() {
