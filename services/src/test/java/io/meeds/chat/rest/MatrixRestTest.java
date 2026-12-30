@@ -59,17 +59,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.skyscreamer.jsonassert.JSONAssert;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureWebMvc;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -133,6 +136,11 @@ class MatrixRestTest {
   private static final String          REST_PATH     = "/matrix";     // NOSONAR
 
   private static final String          AGENT_PUSHKEY = "bGVh.bWFj";
+
+  private static final String          PUSH_SECRET   = "ThisIsASampleJWTTokenFoeTestingPurposes";
+
+  /** The values the push tests send as {@code Accept}, none included. */
+  private static final String[]        ACCEPT_HEADERS = { null, "*/*", "text/plain", "application/json", "application/xml" };
 
   static final ObjectMapper            OBJECT_MAPPER;
 
@@ -1116,7 +1124,8 @@ class MatrixRestTest {
                                                .accept(MediaType.TEXT_HTML)
                                                .content(pushOf("<b>not-a-jwt</b>"))
                                                .contentType(MediaType.APPLICATION_JSON))
-           .andExpect(status().isNotAcceptable());
+           .andExpect(status().isOk())
+           .andExpect(content().contentType(MediaType.APPLICATION_JSON));
 
     mockMvc.perform(post(REST_PATH + "/notify").with(simpleUser())
                                                .accept(MediaType.ALL)
@@ -1341,6 +1350,81 @@ class MatrixRestTest {
     mockMvc.perform(post(REST_PATH + "/notify").content(agentPush(AGENT_PUSHKEY)).contentType(MediaType.APPLICATION_JSON))
            .andExpect(status().isOk())
            .andExpect(content().json("{\"rejected\":[]}", true));
+  }
+
+  @Test
+  void notifyAnswersJson() throws Exception {
+    setUpPushedUser();
+    String pushKey = pushKey(60_000);
+
+    for (String accept : ACCEPT_HEADERS) {
+      assertNotifyAnswersJson(userPush(pushKey), accept, "{\"rejected\":[]}");
+    }
+    verify(chatNotificationService, times(ACCEPT_HEADERS.length)).onMatrixPushReceived("$mention",
+                                                                                       "!room:matrix.meeds.tn",
+                                                                                       SIMPLE_USER,
+                                                                                       pushKey);
+  }
+
+  @Test
+  void notifyAnswersJsonForAnExpiredKey() throws Exception {
+    setUpPushedUser();
+    String pushKey = pushKey(-60_000);
+
+    for (String accept : ACCEPT_HEADERS) {
+      assertNotifyAnswersJson(userPush(pushKey), accept, "{\"rejected\":[\"" + pushKey + "\"]}");
+    }
+    verify(chatNotificationService, never()).onMatrixPushReceived(nullable(String.class),
+                                                                  nullable(String.class),
+                                                                  nullable(String.class),
+                                                                  nullable(String.class));
+  }
+
+  @Test
+  void notifyAnswersJsonForAWorkerPush() throws Exception {
+    when(agentPusherService.getPushableLogin(AGENT_PUSHKEY)).thenReturn("lea");
+    for (String accept : ACCEPT_HEADERS) {
+      assertNotifyAnswersJson(agentPush(AGENT_PUSHKEY), accept, "{\"rejected\":[]}");
+    }
+
+    when(agentPusherService.getPushableLogin(AGENT_PUSHKEY)).thenReturn(null);
+    for (String accept : ACCEPT_HEADERS) {
+      assertNotifyAnswersJson(agentPush(AGENT_PUSHKEY), accept, "{\"rejected\":[\"" + AGENT_PUSHKEY + "\"]}");
+    }
+  }
+
+  private void setUpPushedUser() {
+    PropertyManager.setProperty(MATRIX_JWT_SECRET, PUSH_SECRET);
+    when(matrixService.getUserFullMatrixID(SIMPLE_USER)).thenReturn("@user:matrix.meeds.tn");
+    when(matrixService.findUserByMatrixId("@user:matrix.meeds.tn")).thenReturn(SIMPLE_USER);
+    when(identityManager.identityExisted(OrganizationIdentityProvider.NAME, SIMPLE_USER)).thenReturn(true);
+  }
+
+  private String pushKey(long expiresInMillis) {
+    return Jwts.builder()
+               .subject(SIMPLE_USER)
+               .expiration(new Date(System.currentTimeMillis() + expiresInMillis))
+               .signWith(Keys.hmacShaKeyFor(PUSH_SECRET.getBytes()))
+               .compact();
+  }
+
+  private void assertNotifyAnswersJson(String push, String accept, String expectedAnswer) throws Exception {
+    MockHttpServletRequestBuilder request = post(REST_PATH + "/notify").content(push).contentType(MediaType.APPLICATION_JSON);
+    if (accept != null) {
+      request.header("Accept", accept);
+    }
+    MockHttpServletResponse response = mockMvc.perform(request).andReturn().getResponse();
+    String requestedWith = "Accept: " + accept;
+    assertEquals(200, response.getStatus(), requestedWith);
+    assertEquals(MediaType.APPLICATION_JSON_VALUE, response.getContentType(), requestedWith);
+    JSONAssert.assertEquals(requestedWith, expectedAnswer, response.getContentAsString(), true);
+  }
+
+  private String userPush(String pushkey) {
+    return """
+        {"notification":{"event_id":"$mention","room_id":"!room:matrix.meeds.tn",
+          "devices":[{"app_id":"exo.matrix.app","pushkey":"%s","pushkey_ts":12345678}]}}
+        """.formatted(pushkey);
   }
 
   private String agentPush(String pushkey) {
