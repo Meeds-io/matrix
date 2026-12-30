@@ -268,7 +268,8 @@ export default {
     },
     editSpace() {
       const spaceId = this.space?.id;
-      this.$matrixUtils.requireOnDemand('SHARED/spaceForm', drawer => drawer.edit(spaceId));
+      this.$matrixUtils.requireOnDemand('SHARED/spaceForm', drawer => drawer.edit(spaceId),
+        () => this.$root.$emit('alert-message', this.$t('matrix.room.drawer.open.error'), 'error'));
     },
     showMembers() {
       this.$root.$emit('show-room-members', this.space);

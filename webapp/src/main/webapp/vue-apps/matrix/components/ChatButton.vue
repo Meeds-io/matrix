@@ -334,7 +334,7 @@ export default {
           space: space,
           isManager: space?.canEdit
         });
-      });
+      }, () => this.$root.$emit('alert-message', this.$t('matrix.room.drawer.open.error'), 'error'));
     },
     cacheRoomsHandler() {
       clearTimeout(this.cacheRoomsTimeout);

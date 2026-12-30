@@ -136,14 +136,18 @@ function forgottenDependencies(module) {
  *
  * @param {string} module the name of the module
  * @param {function} onLoaded called with the module
+ * @param {function} [onFailed] called when the module could not be loaded, for a caller that tells the user
  * @returns {void}
  */
-export function requireOnDemand(module, onLoaded) {
+export function requireOnDemand(module, onLoaded, onFailed) {
   forgetFailedModules();
   new Promise((resolve, reject) => window.require([module, ...forgottenDependencies(module)], resolve, error => {
     forgetFailedModules();
     reject(error);
   }))
-    .then(onLoaded, error => console.error(`Could not load ${module}`, error))
+    .then(onLoaded, error => {
+      console.error(`Could not load ${module}`, error);
+      onFailed?.();
+    })
     .catch(error => console.error(`Error after ${module} was loaded`, error));
 }
