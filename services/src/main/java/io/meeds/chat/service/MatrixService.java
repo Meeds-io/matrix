@@ -555,6 +555,9 @@ public class MatrixService {
    * 
    * @param user the user to create on Matrix
    * @param isNew boolean if the user is new, then true
+   * @param isEnableUserOperation is this an enabling of the user on Matrix
+   * @param isUserEnabled whether the user is enabled; {@code false} sends an
+   *          ordinary save, whatever {@code isEnableUserOperation}
    * @return String the matrix user ID
    */
   public String saveUserAccount(Identity user,

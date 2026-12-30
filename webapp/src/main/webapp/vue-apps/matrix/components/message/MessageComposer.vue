@@ -124,7 +124,9 @@ export default {
       typingTimeout: null,
       mentioningInProgress: false,
       isSending: false,
-      sendingTypingTimeout: null
+      sendingTypingTimeout: null,
+      // changes when the input is reset, or when a reply or an edit starts or is closed
+      compositionId: 0
     };
   },
   props: {
@@ -163,7 +165,7 @@ export default {
       return this.expanded && this.drawerWidth * 2 / 3 || undefined;
     },
     hasComposerContent() {
-      return !!this.messageContent?.trim()?.length || this.messageToEdit;
+      return !!this.messageContent?.trim()?.length || this.messageToEdit || this.isSending;
     }
   },
   watch: {
@@ -192,6 +194,7 @@ export default {
       if (this.room?.id !== roomId) {
         return;
       }
+      this.compositionId++;
       this.messageToEdit = null;
       this.$refs.messageComposerArea.innerHTML = '';
       this.targetReplyMessage = {
@@ -207,6 +210,7 @@ export default {
         return;
       }
       const composerArea = this.$refs.messageComposerArea;
+      this.compositionId++;
       this.targetReplyMessage = null;
       this.messageToEdit = message;
       const messageContent = message.formattedMessage || message.content.formatted_body
@@ -236,21 +240,32 @@ export default {
       // lock send action
       this.isSending = true;
 
+      // what is sent leaves the input before any request: what is written meanwhile is the next message only
+      const room = this.room;
+      const sentNodes = Array.from(composer.childNodes);
+      const content = composer.cloneNode(true);
+      const targetReplyMessage = this.targetReplyMessage;
+      const messageToEdit = this.messageToEdit;
+      const compositionId = this.compositionId;
+      this.resetInput();
+      this.mentioningInProgress = false;
+
       try {
+        const chatIds = await this.getMentionedChatIds(content, room);
         const message = {
           body: messageText,
           msgtype: 'm.text'
         };
 
-        this.parseMentions(composer, message);
+        this.parseMentions(content, message, chatIds);
 
-        if (this.targetReplyMessage) {
+        if (targetReplyMessage) {
           message['m.relates_to'] = {
-            'm.in_reply_to': { event_id: this.targetReplyMessage.event_id }
+            'm.in_reply_to': { event_id: targetReplyMessage.event_id }
           };
         }
 
-        if (this.messageToEdit) {
+        if (messageToEdit) {
           message['m.new_content'] = {
             msgtype: 'm.text',
             body: message.body,
@@ -262,33 +277,81 @@ export default {
           }
           message['m.relates_to'] = {
             rel_type: 'm.replace',
-            event_id: this.messageToEdit.event_id
+            event_id: messageToEdit.event_id
           };
         }
 
-        const eventId = await this.$matrixService.sendMessage(message, this.room.id);
-        this.$matrixService.markMessageAsRead(this.room.id, eventId)
-          .catch(e => console.error('Failed to mark own message as read:', this.room.id, e));
-        this.$matrixService.sendTyping(this.room.id, false);
+        const eventId = await this.$matrixService.sendMessage(message, room.id);
+        this.$matrixService.markMessageAsRead(room.id, eventId)
+          .catch(e => console.error('Failed to mark own message as read:', room.id, e));
+        this.$matrixService.sendTyping(room.id, false);
         clearTimeout(this.sendingTypingTimeout);
-        if (!this.messageToEdit) {
-          this.$root.$emit('message-sent-statistics', message, this.room);
+        if (!messageToEdit) {
+          this.$root.$emit('message-sent-statistics', message, room);
         }
 
-        this.resetComposer();
-        this.mentioningInProgress = false;
-        this.messageToEdit = null;
+        // only the reply or the edit that was sent is over: one started meanwhile stays
+        if (this.compositionId === compositionId) {
+          this.targetReplyMessage = null;
+          this.messageToEdit = null;
+        }
         this.$emit('scroll-to-end');
       } catch (error) {
         console.error('Failed to send message:', error);
+        this.$root.$emit('alert-message', this.$t('matrix.chat.message.send.error'), 'error');
+        // only where it was written: the same room, the input not reset, no reply nor edit started or closed since
+        if (this.room?.id === room.id && this.compositionId === compositionId) {
+          this.restoreInput(sentNodes);
+        }
       } finally {
         this.isSending = false;
       }
     },
-    parseMentions(composer, message) {
+    // puts a message that is not sent back in the input, before what was written meanwhile
+    restoreInput(sentNodes) {
+      const composer = this.$refs.messageComposerArea;
+      if (!composer) {
+        return;
+      }
+      // on a line of its own when something was written meanwhile
+      const lineBreak = composer.innerText.trim() ? [document.createElement('br')] : [];
+      composer.prepend(...sentNodes, ...lineBreak);
+      this.messageContent = composer.innerText;
+      this.resizeComposerArea();
+      if (this.isInputFocused) {
+        this.$matrixUtils.placeCaretAtEnd(composer);
+      }
+    },
+    // the chat id recorded for each user a mention names by their platform user name
+    async getMentionedChatIds(composer, room) {
+      const userNames = Array.from(composer.querySelectorAll('span[data-user-id]'))
+        .map(span => span.getAttribute('data-user-id'))
+        .filter((userName, i, a) => userName && a.indexOf(userName) === i);
+      const chatIds = await Promise.all(userNames.map(userName => this.getChatId(room, userName)));
+      return new Map(userNames.map((userName, i) => [userName, chatIds[i]]));
+    },
+    getChatId(room, userName) {
+      // a space room lists its members, a direct chat carries its other participant itself
+      const listed = room.spaceId
+        ? room.members?.find(member => member?.userId === userName)
+        : room.userId === userName && room;
+      if (listed?.matrixId) {
+        return listed.matrixId;
+      }
+      // the server is asked about a user the room holds no chat id for. Only its 404 says that none is recorded:
+      // any other failure stops the send
+      return this.$matrixService.getMatrixIdOfUser(userName).catch(error => {
+        if (error.status === 404) {
+          return null;
+        }
+        throw error;
+      });
+    },
+    parseMentions(composer, message, chatIds) {
       const mentionsArray = Array.from(composer.querySelectorAll('span[data-user-id]'))
-        .map(span => `@${span.getAttribute('data-user-id')}:${matrixServerName}`)
-        .filter((v, i, a) => a.indexOf(v) === i);
+        .map(span => chatIds.get(span.getAttribute('data-user-id')))
+        .filter((chatId, i, a) => chatId && a.indexOf(chatId) === i)
+        .map(chatId => `@${chatId}:${matrixServerName}`);
 
       if (mentionsArray.length) {
         Array.from(composer.querySelectorAll('span.exo-mention')).forEach(span => {
@@ -298,8 +361,14 @@ export default {
             return;
           }
           const parent = span.closest('span.atwho-inserted') || span;
+          const chatId = chatIds.get(userId);
+          if (!chatId) {
+            // no chat id is recorded for this user: their name is sent without a link
+            parent.replaceWith(userName);
+            return;
+          }
           const a = document.createElement('a');
-          a.href = `https://matrix.to/#/@${userId}:${matrixServerName}`;
+          a.href = `https://matrix.to/#/@${chatId}:${matrixServerName}`;
           a.textContent = userName;
           parent.replaceWith(a);
         });
@@ -312,15 +381,19 @@ export default {
       }
     },
     resetComposer() {
+      this.compositionId++;
       if (!this.$refs.messageComposerArea) {
         return;
       }
+      this.resetInput();
+      this.targetReplyMessage = null;
+      this.messageToEdit = null;
+    },
+    resetInput() {
       this.resetComposerHeight();
       this.$refs.messageComposerArea.innerHTML = '';
       this.messageContent = null;
       this.insertedNewLine = false;
-      this.targetReplyMessage = null;
-      this.messageToEdit = null;
       this.setInputFocus();
     },
     resetComposerHeight() {
@@ -556,10 +629,12 @@ export default {
       this.$emit('mark-room-as-read', this.room?.id);
     },
     cancelReply() {
+      this.compositionId++;
       this.targetReplyMessage = null;
       this.$refs?.messageComposerArea?.focus();
     },
     cancelEditMessage() {
+      this.compositionId++;
       this.messageToEdit = null;
       this.$refs.messageComposerArea.innerHTML = '';
       this.$refs?.messageComposerArea?.focus();

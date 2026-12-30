@@ -605,8 +605,10 @@ public class MatrixHttpClient {
    * @param matrixUserId the corresponding matrix ID
    * @param isNew if the user account is one
    * @param token the access token
-   * @param isEnableUserOperation is this an operation to enable/disable the user
-   *          on Matrix
+   * @param isEnableUserOperation is this an enabling of the user on Matrix; a
+   *          disabling goes through {@link #disableAccount}
+   * @param isUserEnabled whether the user is enabled; {@code false} sends an
+   *          ordinary save, whatever {@code isEnableUserOperation}
    * @return the user Matrix ID
    */
 
@@ -669,10 +671,9 @@ public class MatrixHttpClient {
                 "medium": "email",
                 "address": "%s"
               }
-            ],
-            "deactivated": %s
+            ]
           }
-          """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail(), String.valueOf(!isUserEnabled));
+          """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail());
     }
     try {
       HttpResponse<String> response = sendHttpPutRequest(url, token, payload);
