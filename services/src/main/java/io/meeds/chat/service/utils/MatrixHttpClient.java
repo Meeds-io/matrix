@@ -564,8 +564,8 @@ public class MatrixHttpClient {
 
   private static Map<String, String> readMemberships(JSONObject members) {
     Map<String, String> memberships = new HashMap<>();
-    JSONArray events = members.optJSONArray("chunk");
-    for (int i = 0; events != null && i < events.length(); i++) {
+    JSONArray events = members.getJSONArray("chunk");
+    for (int i = 0; i < events.length(); i++) {
       JSONObject event = events.getJSONObject(i);
       JSONObject content = event.optJSONObject("content");
       memberships.put(event.optString("state_key"), content == null ? "" : content.optString("membership"));

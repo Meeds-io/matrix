@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
@@ -89,7 +90,10 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
+import org.exoplatform.commons.api.notification.model.UserSetting;
+import org.exoplatform.commons.api.notification.service.setting.UserSettingService;
 import org.exoplatform.commons.api.notification.service.storage.NotificationService;
+import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.services.resources.ResourceBundleService;
 import org.exoplatform.social.core.identity.model.Identity;
@@ -745,6 +749,66 @@ class MatrixRestTest {
     mockMvc.perform(get(REST_PATH + "/byRoomId").with(signedInUser).param("roomId", "!dm:matrix.meeds.tn"))
            .andExpect(status().isOk())
            .andExpect(jsonPath("$.dmMemberId").value("userTwo"));
+  }
+
+  /**
+   * The mute of a space is read under the name the user signed in with, which it
+   * is saved under: for a room of the list, for one the list misses, and for the
+   * room asked by its id. The mute of a private chat is read under the stored
+   * name.
+   */
+  @Test
+  void aUserSignedInUnderAnotherCaseReadsTheMuteOfTheirSpaces() throws Exception {
+    String signedInName = SIMPLE_USER.toUpperCase();
+    Room dm = stubPrivateChatOfUserSignedInAs(signedInName);
+    when(chatNotificationService.isPrivateRoomMutedForUser(SIMPLE_USER, "!dm:matrix.meeds.tn")).thenReturn(true);
+    UserSetting userSetting = new UserSetting();
+    for (long spaceId : List.of(1L, 2L)) {
+      Space space = new Space();
+      space.setId(spaceId);
+      space.setMembers(new String[0]);
+      when(spaceService.getSpaceById(spaceId)).thenReturn(space);
+      Room spaceRoom = new Room();
+      spaceRoom.setRoomId("!testRoom%s:matrix.meeds.tn".formatted(spaceId));
+      spaceRoom.setSpaceId(spaceId);
+      spaceRoom.setStatus(RoomStatus.ENABLED.name());
+      when(matrixService.getById(spaceRoom.getRoomId())).thenReturn(spaceRoom);
+      when(matrixService.getById(spaceRoom.getRoomId(), true)).thenReturn(spaceRoom);
+      when(matrixService.getRoomBySpaceId(spaceId)).thenReturn(spaceRoom);
+      when(matrixService.canAccess(spaceRoom, SIMPLE_USER)).thenReturn(true);
+      when(matrixService.isChatAuthorizedForSpace(spaceId)).thenReturn(true);
+      userSetting.addMutedSpace(spaceId);
+    }
+    when(matrixService.canAccess(dm, SIMPLE_USER)).thenReturn(true);
+    when(spaceService.getMemberSpacesIds(SIMPLE_USER, 0, -1)).thenReturn(new ArrayList<>(List.of("1", "2")));
+    UserSettingService userSettingService = mock(UserSettingService.class);
+    when(userSettingService.get(signedInName)).thenReturn(userSetting);
+    RequestPostProcessor signedInUser = signedInAs(signedInName);
+
+    RoomEntity listedRoom = createRoomEntity(1);
+    listedRoom.setSpaceId(1L);
+    RoomEntity listedPrivateChat = createRoomEntity(2);
+    listedPrivateChat.setId("!dm:matrix.meeds.tn");
+    listedPrivateChat.setDirectChat(true);
+    RoomList roomList = new RoomList();
+    roomList.setRooms(List.of(listedRoom, listedPrivateChat));
+    try (MockedStatic<CommonsUtils> commonsUtils = mockStatic(CommonsUtils.class)) {
+      commonsUtils.when(() -> CommonsUtils.getService(UserSettingService.class)).thenReturn(userSettingService);
+      mockMvc.perform(post(REST_PATH + "/processRooms").with(signedInUser)
+                                                       .contentType(MediaType.APPLICATION_JSON)
+                                                       .content(asJsonString(roomList)))
+             .andExpect(status().isOk())
+             .andExpect(jsonPath("$.rooms.length()").value(3))
+             .andExpect(jsonPath("$.rooms[0].id").value("!testRoom2:matrix.meeds.tn"))
+             .andExpect(jsonPath("$.rooms[0].muted").value(true))
+             .andExpect(jsonPath("$.rooms[1].id").value("!testRoom1:matrix.meeds.tn"))
+             .andExpect(jsonPath("$.rooms[1].muted").value(true))
+             .andExpect(jsonPath("$.rooms[2].id").value("!dm:matrix.meeds.tn"))
+             .andExpect(jsonPath("$.rooms[2].muted").value(true));
+      mockMvc.perform(get(REST_PATH + "/byRoomId").with(signedInUser).param("roomId", "!testRoom1:matrix.meeds.tn"))
+             .andExpect(status().isOk())
+             .andExpect(jsonPath("$.muted").value(true));
+    }
   }
 
   /**

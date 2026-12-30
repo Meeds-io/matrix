@@ -1651,9 +1651,10 @@ class MatrixHttpClientTest {
     assertThrows(MatrixException.class, () -> matrixHttpClient.getAccessToken(jwtToken, deadline));
     assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline));
 
-    // a JSON answer without an access token
+    // a JSON answer without an access token, or without the list of members
     when(answer.body()).thenReturn("{}");
     assertThrows(MatrixException.class, () -> matrixHttpClient.getAccessToken(jwtToken, deadline));
+    assertThrows(MatrixException.class, () -> matrixHttpClient.getRoomMemberships("!room1", accessToken, deadline));
   }
 
   private static boolean isWithinTimeout(Duration timeout) {

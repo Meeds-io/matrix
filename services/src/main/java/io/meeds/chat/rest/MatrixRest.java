@@ -515,7 +515,7 @@ public class MatrixRest implements ResourceContainer {
     if (room == null || !matrixService.canAccess(room, userName)) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
-    RoomEntity roomEntity = buildRoomEntityFromRoom(room, userName);
+    RoomEntity roomEntity = buildRoomEntityFromRoom(room, userName, request.getRemoteUser());
     return ResponseEntity.ok().body(roomEntity);
   }
 
@@ -561,7 +561,7 @@ public class MatrixRest implements ResourceContainer {
                                                @org.springframework.web.bind.annotation.RequestBody
                                                RoomList rooms) {
     String userName = signedInUserName(request);
-    rooms = processRooms(rooms, userName);
+    rooms = processRooms(rooms, userName, request.getRemoteUser());
     return ResponseEntity.ok().body(rooms);
   }
 
@@ -949,6 +949,10 @@ public class MatrixRest implements ResourceContainer {
   }
 
   private RoomEntity buildRoomEntityFromRoom(Room room, String currentUserName) {
+    return buildRoomEntityFromRoom(room, currentUserName, currentUserName);
+  }
+
+  private RoomEntity buildRoomEntityFromRoom(Room room, String currentUserName, String signedInName) {
     RoomEntity roomEntity = new RoomEntity();
     roomEntity.setId(MatrixRoomIdUtils.toFullRoomId(room.getRoomId()));
     roomEntity.setStatus(room.getStatus());
@@ -965,17 +969,19 @@ public class MatrixRest implements ResourceContainer {
       }
     }
     // Update room entity with data from Meeds server
-    return updateRoomEntity(roomEntity, currentUserName);
+    return updateRoomEntity(roomEntity, matrixService.getById(roomEntity.getId(), true), currentUserName, signedInName);
   }
 
   /**
    * Process the Matrix rooms and adds the missing information of users and spaces
    *
    * @param roomList the room list received from Matrix par sync API
-   * @param currentUserName the current user
+   * @param currentUserName the current user, under the name the platform stores
+   * @param signedInName the name the current user signed in with, which the mute
+   *          of a space is saved under
    * @return the roo List after processing
    */
-  public RoomList processRooms(RoomList roomList, String currentUserName) {
+  public RoomList processRooms(RoomList roomList, String currentUserName, String signedInName) {
     if (roomList == null || roomList.getRooms() == null) {
       throw new IllegalArgumentException("The room list Object is empty");
     }
@@ -995,7 +1001,7 @@ public class MatrixRest implements ResourceContainer {
         roomList.setTotalUnreadMessages(Math.max(0, roomList.getTotalUnreadMessages() - room.getUnreadMessages()));
         continue;
       }
-      room = updateRoomEntity(room, matrixRoom, currentUserName);
+      room = updateRoomEntity(room, matrixRoom, currentUserName, signedInName);
       if (room.isMuted()) {
         roomList.setTotalUnreadMessages(Math.max(0, roomList.getTotalUnreadMessages() - room.getUnreadMessages()));
       }
@@ -1017,7 +1023,7 @@ public class MatrixRest implements ResourceContainer {
       for (String spaceId : spaceIds) {
         Room missingRoom = matrixService.getRoomBySpaceId(Long.valueOf(spaceId));
         if (missingRoom != null) {
-          RoomEntity missingRoomEntity = buildRoomEntityFromRoom(missingRoom, currentUserName);
+          RoomEntity missingRoomEntity = buildRoomEntityFromRoom(missingRoom, currentUserName, signedInName);
           if (missingRoomEntity != null) {
             processedRooms.addFirst(missingRoomEntity);
           }
@@ -1029,16 +1035,13 @@ public class MatrixRest implements ResourceContainer {
     return roomList;
   }
 
-  private RoomEntity updateRoomEntity(RoomEntity room, String currentUserName) {
-    return updateRoomEntity(room, matrixService.getById(room.getId(), true), currentUserName);
-  }
-
-  private RoomEntity updateRoomEntity(RoomEntity room, Room matrixRoom, String currentUserName) {
+  private RoomEntity updateRoomEntity(RoomEntity room, Room matrixRoom, String currentUserName, String signedInName) {
     if (matrixRoom != null) {
       if (matrixRoom.getSpaceId() != null) {
         Space space = spaceService.getSpaceById(matrixRoom.getSpaceId());
         UserSettingService userSettingService = CommonsUtils.getService(UserSettingService.class);
-        UserSetting userSetting = userSettingService.get(currentUserName);
+        // the mute of a space is saved under the name the user signed in with
+        UserSetting userSetting = userSettingService.get(signedInName);
         if (space != null) {
           room.setName(space.getDisplayName());
           room.setAvatarUrl(space.getAvatarUrl());
