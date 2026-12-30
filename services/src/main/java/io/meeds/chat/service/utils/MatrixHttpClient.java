@@ -607,7 +607,8 @@ public class MatrixHttpClient {
    * @param token the access token
    * @param isEnableUserOperation is this an enabling of the user on Matrix; a
    *          disabling goes through {@link #disableAccount}
-   * @param isUserEnabled whether the user is enabled
+   * @param isUserEnabled whether the user is enabled; {@code false} sends an
+   *          ordinary save, whatever {@code isEnableUserOperation}
    * @return the user Matrix ID
    */
 

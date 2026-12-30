@@ -163,7 +163,7 @@ export default {
       return this.expanded && this.drawerWidth * 2 / 3 || undefined;
     },
     hasComposerContent() {
-      return !!this.messageContent?.trim()?.length || this.messageToEdit;
+      return !!this.messageContent?.trim()?.length || this.messageToEdit || this.isSending;
     }
   },
   watch: {
@@ -236,13 +236,16 @@ export default {
       // lock send action
       this.isSending = true;
 
+      // what is sent leaves the input before any request: what is written meanwhile is the next message only
+      const room = this.room;
+      const sentNodes = Array.from(composer.childNodes);
+      const content = composer.cloneNode(true);
+      const targetReplyMessage = this.targetReplyMessage;
+      const messageToEdit = this.messageToEdit;
+      this.resetInput();
+      this.mentioningInProgress = false;
+
       try {
-        // reading a chat id can take a request: what is sent is taken before it, the input and the room can change meanwhile
-        const room = this.room;
-        const sentContent = composer.innerHTML;
-        const content = composer.cloneNode(true);
-        const targetReplyMessage = this.targetReplyMessage;
-        const messageToEdit = this.messageToEdit;
         const chatIds = await this.getMentionedChatIds(content, room);
         const message = {
           body: messageText,
@@ -282,11 +285,7 @@ export default {
           this.$root.$emit('message-sent-statistics', message, room);
         }
 
-        // only what was sent is reset: what was written or started meanwhile stays
-        if (this.$refs.messageComposerArea?.innerHTML === sentContent) {
-          this.resetInput();
-          this.mentioningInProgress = false;
-        }
+        // only the reply or the edit that was sent is over: one started meanwhile stays
         if (this.targetReplyMessage === targetReplyMessage) {
           this.targetReplyMessage = null;
         }
@@ -296,8 +295,25 @@ export default {
         this.$emit('scroll-to-end');
       } catch (error) {
         console.error('Failed to send message:', error);
+        // not in another room, nor in the edit of another message
+        if (this.room?.id === room.id && (!this.messageToEdit || this.messageToEdit === messageToEdit)) {
+          this.restoreInput(sentNodes);
+        }
       } finally {
         this.isSending = false;
+      }
+    },
+    // puts a message that is not sent back in the input, before what was written meanwhile
+    restoreInput(sentNodes) {
+      const composer = this.$refs.messageComposerArea;
+      if (!composer) {
+        return;
+      }
+      composer.prepend(...sentNodes);
+      this.messageContent = composer.innerText;
+      this.resizeComposerArea();
+      if (this.isInputFocused) {
+        this.$matrixUtils.placeCaretAtEnd(composer);
       }
     },
     // the chat id recorded for each user a mention names by their platform user name
@@ -317,7 +333,7 @@ export default {
         return listed.matrixId;
       }
       // the server is asked about a user the room holds no chat id for. Only its 404 says that none is recorded:
-      // any other failure stops the send, which keeps the input and its mentions
+      // any other failure stops the send, which puts the text and its mentions back in the input
       return this.$matrixService.getMatrixIdOfUser(userName).catch(error => {
         if (error.status === 404) {
           return null;
