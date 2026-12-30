@@ -265,4 +265,24 @@ class ChatToolDefinitionsTest {
                       .getDescription()
                       .contains("in a run limited to a space, this call with no argument returns that space's chat room"));
   }
+
+  /**
+   * The user may correct the message of the two sending tools on the approval
+   * card, and nothing else of them (EXO-98632).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void onlyTheMessageCanBeEditedOnTheCard() throws Exception {
+    try (InputStream definitions = getClass().getResourceAsStream("/ai-tool-definitions.json")) {
+      JSONArray array = new JSONObject(new String(definitions.readAllBytes())).getJSONArray("tools");
+      Map<String, String> texts = new HashMap<>();
+      for (int i = 0; i < array.length(); i++) {
+        if (array.getJSONObject(i).has("text_arguments")) {
+          texts.put(array.getJSONObject(i).getString("name"), array.getJSONObject(i).getJSONObject("text_arguments").toString());
+        }
+      }
+      assertEquals(Map.of("send_chat_message", "{\"text\":\"plain\"}", "send_direct_message", "{\"text\":\"plain\"}"), texts);
+    }
+  }
 }

@@ -80,6 +80,7 @@
     {
       "name": "send_chat_message",
       "title": "Send Chat Message",
+      "text_arguments": { "text": "plain" },
       "description": "Send a text message to one of the current user's chat conversations, on the user's behalf. Use the conversation id ('roomId') returned by list_chat_conversations. Returns the created message event id. To message one person, use send_direct_message with their username instead: it needs no conversation id.",
       "input_schema": {
         "type": "object",
@@ -110,6 +111,7 @@
     {
       "name": "send_direct_message",
       "title": "Send Direct Message",
+      "text_arguments": { "text": "plain" },
       "description": "Send a text message to a user, on the current user's behalf, in their direct message conversation, which is opened when the two users have none yet. Takes the recipient's username: find it with search_users when the user names someone by their full name. No need to list the conversations first. Returns the created message event id, or why the message was not sent.",
       "input_schema": {
         "type": "object",
