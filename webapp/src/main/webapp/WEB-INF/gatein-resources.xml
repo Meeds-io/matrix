@@ -72,16 +72,7 @@
         <module>extensionRegistry</module>
       </depends>
       <depends>
-        <module>vueDraggable</module>
-      </depends>
-      <depends>
         <module>emojiPicker</module>
-      </depends>
-      <depends>
-        <module>spaceForm</module>
-      </depends>
-      <depends>
-        <module>spaceMembersDrawer</module>
       </depends>
       <depends>
         <module>commons-cometd3</module>
