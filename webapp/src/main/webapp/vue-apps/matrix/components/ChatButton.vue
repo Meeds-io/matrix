@@ -329,12 +329,12 @@ export default {
       this.loginToMatrix();
     },
     showRoomMembers(space) {
-      window.require(['SHARED/spaceMembersDrawer'], drawer => {
+      this.$matrixUtils.requireOnDemand('SHARED/spaceMembersDrawer', drawer => {
         drawer.openSpaceMembers({
           space: space,
           isManager: space?.canEdit
         });
-      });
+      }, () => this.$root.$emit('alert-message', this.$t('matrix.room.drawer.open.error'), 'error'));
     },
     cacheRoomsHandler() {
       clearTimeout(this.cacheRoomsTimeout);

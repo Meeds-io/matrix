@@ -150,7 +150,16 @@ export default {
     this.$root.$on('edit-message', this.editMessage);
     this.$root.$on('reply-to-message', this.replyToMessage);
   },
+  mounted() {
+    // The '@' list is not on the page: each composer asks for it, the first one downloads it
+    this.$matrixUtils.requireOnDemand('SHARED/suggester', () => {
+      if (!this.isDestroyed && this.room) {
+        this.initSuggester();
+      }
+    });
+  },
   beforeDestroy() {
+    this.isDestroyed = true;
     document.removeEventListener('matrix-message-reaction-added', this.setInputFocus);
     document.removeEventListener('matrix-message-deleted', this.setInputFocus);
 
@@ -427,6 +436,10 @@ export default {
       composer.dispatchEvent(event);
     },
     initSuggester() {
+      // Until the '@' list is downloaded, or when it cannot be, the message is typed and sent without it
+      if (!$.fn.suggester) {
+        return;
+      }
       const $messageSuggestor = $('#messageComposerArea');
       const component = this;
       const peopleSearchCached = {};
