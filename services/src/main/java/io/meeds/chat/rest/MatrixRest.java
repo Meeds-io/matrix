@@ -40,6 +40,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.lang3.StringUtils;
 import io.meeds.chat.service.MatrixService;
 import org.exoplatform.commons.ObjectAlreadyExistsException;
@@ -65,6 +66,8 @@ import org.exoplatform.ws.frameworks.json.impl.JsonGeneratorImpl;
 import org.exoplatform.ws.frameworks.json.value.JsonValue;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -89,6 +92,9 @@ public class MatrixRest implements ResourceContainer {
 
   /** The push gateway answer rejecting one pusher, whose key is a JSON string. */
   private static final String          REJECTED_ANSWER_FORMAT  = "{ \"rejected\": [%s] }";
+
+  /** The answer to a user who cannot access the chat of a space. */
+  private static final String          SPACE_ACCESS_REFUSED    = "Not allowed to access the chat of this space";
 
   @Autowired
   private SpaceService                 spaceService;
@@ -119,27 +125,25 @@ public class MatrixRest implements ResourceContainer {
   @Operation(summary = "Get the matrix room bound to the current space", method = "GET", description = "Get the id of the matrix room bound to the current space")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
+      @ApiResponse(responseCode = "403", description = "The user cannot access the space"),
+      @ApiResponse(responseCode = "404", description = "The space has no chat room"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public RoomEntity getMatrixRoomBySpaceId(HttpServletRequest request,
+                                           HttpServletResponse response,
                                            @Parameter(description = "The space Id")
                                            @RequestParam(name = "spaceId")
                                            String spaceId) {
+    preventCaching(response);
     if (StringUtils.isBlank(spaceId)) {
       LOG.error("Could not get the URL for the space, missing space ID");
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the space Id parameter is required!");
     }
     Space space = this.spaceService.getSpaceById(spaceId);
-    if (space == null) {
-      LOG.error("Could not find a space with id {}", spaceId);
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Can not find a space with Id = " + spaceId);
-    }
     String userName = request.getRemoteUser();
-    if (!spaceService.isMember(space, userName) && !spaceService.isManager(space, userName)
-        && !spaceService.isSuperManager(userName)) {
-      LOG.error("User is not allowed to get the team associated with the space {}", space.getDisplayName());
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                                        "User " + userName + " is not allowed to get information from space"
-                                            + space.getPrettyName());
+    if (space == null || (!spaceService.isMember(space, userName) && !spaceService.isManager(space, userName)
+        && !spaceService.isSuperManager(userName))) {
+      LOG.debug("Refused to get the chat room of the space {}", spaceId);
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, SPACE_ACCESS_REFUSED);
     }
 
     Room room = matrixService.getRoomBySpace(space);
@@ -155,17 +159,24 @@ public class MatrixRest implements ResourceContainer {
   @Operation(summary = "Get the matrix room used for direct messaging between provided users", method = "GET", description = "Get the matrix room used for direct messaging between provided users")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
+      @ApiResponse(responseCode = "403", description = "The caller is not one of the participants"),
+      @ApiResponse(responseCode = "404", description = "The participants have no direct messaging room"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public RoomEntity getDirectMessagingRoom(HttpServletRequest request,
+                                           HttpServletResponse response,
                                            @Parameter(description = "The first participant")
                                            @RequestParam(name = "firstParticipant")
                                            String firstParticipant,
                                            @Parameter(description = "The second participant")
                                            @RequestParam(name = "secondParticipant")
                                            String secondParticipant) {
+    preventCaching(response);
     String currentUser = request.getRemoteUser();
     if (StringUtils.isBlank(firstParticipant) || StringUtils.isBlank(secondParticipant)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "the ids of the participants should not be null");
+    }
+    if (!StringUtils.equals(currentUser, firstParticipant) && !StringUtils.equals(currentUser, secondParticipant)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a participant can get a direct messaging room");
     }
     Room directMessagingRoom = matrixService.getDirectMessagingRoom(firstParticipant, secondParticipant);
     if (directMessagingRoom != null) {
@@ -324,10 +335,17 @@ public class MatrixRest implements ResourceContainer {
   @Operation(summary = "Get all the matrix rooms used for direct messaging of a defined user", method = "GET", description = "Get all the matrix rooms used for direct messaging of a defined user")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
+      @ApiResponse(responseCode = "403", description = "The list of another user is not readable"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public Map<String, String[]> getUserDirectMessagingRooms(@Parameter(description = "The user")
-  @RequestParam(name = "user")
-  String user) {
+  public Map<String, String[]> getUserDirectMessagingRooms(HttpServletRequest request,
+                                                           HttpServletResponse response,
+                                                           @Parameter(description = "The user")
+                                                           @RequestParam(name = "user")
+                                                           String user) {
+    preventCaching(response);
+    if (!StringUtils.equals(request.getRemoteUser(), user)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the user can list their direct messaging rooms");
+    }
 
     Map<String, String[]> userDMRooms = new HashMap<>();
     List<Room> rooms = matrixService.getMatrixDMRoomsOfUser(user);
@@ -351,18 +369,21 @@ public class MatrixRest implements ResourceContainer {
   @Secured("users")
   @Operation(summary = "Get the space linked to the specified matrix room", method = "GET", description = "Get the space linked to the specified matrix room")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "404", description = "Space not found"),
+      @ApiResponse(responseCode = "404", description = "Room not found"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public String getByRoomId(HttpServletRequest request,
+                            HttpServletResponse response,
                             @Parameter(description = "The room Id")
                             @RequestParam(name = "roomId")
                             String roomId) {
+    preventCaching(response);
     if (StringUtils.isNotBlank(roomId)) {
       roomId = MatrixRoomIdUtils.toStoredRoomId(roomId);
     }
+    String currentUserName = request.getRemoteUser();
     Room room = matrixService.getById(roomId);
-    if (room == null) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no room with ID " + roomId);
+    if (room == null || !matrixService.canAccess(room, currentUserName)) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no room with this ID");
     } else {
       if (room.getSpaceId() != null) {
         Space space = spaceService.getSpaceById(room.getSpaceId());
@@ -372,7 +393,6 @@ public class MatrixRest implements ResourceContainer {
           throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no space with ID " + room.getSpaceId());
         }
       } else {
-        String currentUserName = request.getRemoteUser();
         if (room.getFirstParticipant().equals(currentUserName)) {
           return identityManager.getOrCreateUserIdentity(room.getSecondParticipant()).getId();
         } else {
@@ -436,9 +456,11 @@ public class MatrixRest implements ResourceContainer {
       @ApiResponse(responseCode = "404", description = "The room doesn't exist or the user cannot access it"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public ResponseEntity<RoomEntity> getRoomById(HttpServletRequest request,
+                                                HttpServletResponse response,
                                                 @Parameter(description = "The room Id")
                                                 @RequestParam(name = "roomId")
                                                 String roomId) {
+    preventCaching(response);
     if (StringUtils.isBlank(roomId)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "roomId parameter is required");
     }
@@ -455,16 +477,19 @@ public class MatrixRest implements ResourceContainer {
   @Secured("users")
   @Operation(summary = "Get the room by Id", method = "GET", description = "Get the room by Id")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "404", description = "User not found"),
+      @ApiResponse(responseCode = "403", description = "The user cannot access the space"),
+      @ApiResponse(responseCode = "404", description = "The space has no chat room"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public ResponseEntity<RoomEntity> getRoomBySpaceId(HttpServletRequest request,
+                                                     HttpServletResponse response,
                                                      @Parameter(description = "The room Id")
                                                      @RequestParam(name = "spaceId")
                                                      long spaceId) {
+    preventCaching(response);
     String userName = request.getRemoteUser();
     Space space = spaceService.getSpaceById(spaceId);
-    if (space == null) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (space == null || !spaceService.canViewSpace(space, userName)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, SPACE_ACCESS_REFUSED);
     }
     Room room;
     if (spaceService.canManageSpace(space, userName)) {
@@ -475,10 +500,6 @@ public class MatrixRest implements ResourceContainer {
 
     if (room == null) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-    }
-
-    if (!matrixService.canAccess(room, userName)) {
-      throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     }
     RoomEntity roomEntity = buildRoomEntityFromRoom(room, userName);
     return ResponseEntity.ok().body(roomEntity);
@@ -680,7 +701,6 @@ public class MatrixRest implements ResourceContainer {
   @ApiResponses(value = { @ApiResponse(responseCode = "204", description = "Room marked as read"),
       @ApiResponse(responseCode = "400", description = "Invalid parameters"),
       @ApiResponse(responseCode = "403", description = "Not a member of the room"),
-      @ApiResponse(responseCode = "404", description = "Room not found"),
       @ApiResponse(responseCode = "500", description = "The Matrix read receipt could not be posted (matrix.markRoomAsRead.receiptNotPosted): nothing was marked read") })
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void markRoomAsRead(HttpServletRequest request,
@@ -692,8 +712,6 @@ public class MatrixRest implements ResourceContainer {
                              Long readTimestamp) {
     try {
       chatNotificationService.markRoomAsRead(request.getRemoteUser(), roomId, eventId, readTimestamp);
-    } catch (ObjectNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
     } catch (IllegalAccessException e) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
     } catch (IllegalArgumentException e) {
@@ -726,16 +744,20 @@ public class MatrixRest implements ResourceContainer {
   @Secured("users")
   @Operation(summary = "Get the status of the Chat on this space", method = "GET", description = "Get the status of the Chat on this space")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-      @ApiResponse(responseCode = "400", description = "No space found or the space Id is missing"),
+      @ApiResponse(responseCode = "400", description = "The space Id is missing"),
+      @ApiResponse(responseCode = "403", description = "The user cannot access the space"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
-  public String getChatAuthorizationStatus(HttpServletRequest request, @PathVariable("spaceId")
-  long spaceId) {
+  public String getChatAuthorizationStatus(HttpServletRequest request,
+                                           HttpServletResponse response,
+                                           @PathVariable("spaceId")
+                                           long spaceId) {
+    preventCaching(response);
     if (spaceId == 0) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "space id is mandatory");
     }
     Space space = spaceService.getSpaceById(spaceId);
-    if (space == null) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "space was not found");
+    if (space == null || !spaceService.canViewSpace(space, request.getRemoteUser())) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, SPACE_ACCESS_REFUSED);
     }
 
     Room spaceRoom = matrixService.getRoomBySpace(space);
@@ -748,6 +770,16 @@ public class MatrixRest implements ResourceContainer {
           "chatAuthorizedForSpace": %s
         }
         """.formatted(chatAuthorizedForSpace);
+  }
+
+  /**
+   * Makes no cache keep an answer that depends on the user who asks, whatever
+   * its status.
+   *
+   * @param response the response, which gets {@code Cache-Control: no-store}
+   */
+  private static void preventCaching(HttpServletResponse response) {
+    response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
   }
 
   /**
@@ -891,11 +923,14 @@ public class MatrixRest implements ResourceContainer {
     List<RoomEntity> processedRooms = new ArrayList<>();
     for (int index = 0; index < roomList.getRooms().size(); index++) {
       RoomEntity room = roomList.getRooms().get(index);
-      room = updateRoomEntity(room, currentUserName);
-      // check missing rooms
-      if (room == null) {
+      Room matrixRoom = findRecordedRoom(room.getId());
+      // the list holds the rooms the user can access
+      if (matrixRoom == null || !matrixService.canAccess(matrixRoom, currentUserName)) {
+        // the unread messages of a room left out of the list are not counted
+        roomList.setTotalUnreadMessages(Math.max(0, roomList.getTotalUnreadMessages() - room.getUnreadMessages()));
         continue;
       }
+      room = updateRoomEntity(room, matrixRoom, currentUserName);
       if (room.isMuted()) {
         roomList.setTotalUnreadMessages(Math.max(0, roomList.getTotalUnreadMessages() - room.getUnreadMessages()));
       }
@@ -930,12 +965,17 @@ public class MatrixRest implements ResourceContainer {
   }
 
   private RoomEntity updateRoomEntity(RoomEntity room, String currentUserName) {
-    String roomId = room.getId();
-    // Update room information
-    if (room.getId().contains(":")) {
-      roomId = room.getId().substring(0, room.getId().indexOf(":"));// remove server part
+    return updateRoomEntity(room, findRecordedRoom(room.getId()), currentUserName);
+  }
+
+  private Room findRecordedRoom(String roomId) {
+    if (roomId.contains(":")) {
+      roomId = roomId.substring(0, roomId.indexOf(":"));// remove server part
     }
-    Room matrixRoom = matrixService.getById(roomId, true);
+    return matrixService.getById(roomId, true);
+  }
+
+  private RoomEntity updateRoomEntity(RoomEntity room, Room matrixRoom, String currentUserName) {
     if (matrixRoom != null) {
       if (matrixRoom.getSpaceId() != null) {
         Space space = spaceService.getSpaceById(matrixRoom.getSpaceId());

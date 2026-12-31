@@ -74,6 +74,10 @@ export default {
           this.isChatAuthorized = false;
         }
         this.initialChatState = this.isChatAuthorized;
+      }).catch(() => {
+        // the chat of this space isn't readable by this user
+        this.isChatAuthorized = false;
+        this.initialChatState = false;
       }).finally(() => this.loading = false);
     }
     // in case of multiple selection, we need to set a default value that will be used if the switch button is not updated

@@ -3,7 +3,7 @@ import * as matrixService from './js/MatrixService.js';
 export function registerChatExtensions(chatTitle, chatUnavailableMessage) {
   const isSpaceChatEnabled = async space => {
     const room = await matrixService.getSpaceRoom(space.id);
-    return room.status === 'ENABLED';
+    return room?.status === 'ENABLED';
   };
   const profileExtensionAction = {
     id: 'profile-matrix-chat',
@@ -44,7 +44,7 @@ export function registerChatExtensions(chatTitle, chatUnavailableMessage) {
         id: 'matrix-chat-space-popover',
         isEnabled: async function (params) {
           const room = await matrixService.getSpaceRoom(params.identityId);
-          return room.status === 'ENABLED';
+          return room?.status === 'ENABLED';
         },
         vueComponent: Vue.options.components['matrix-popover-chat-button'],
         rank: 40,

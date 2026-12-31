@@ -22,6 +22,7 @@ import io.meeds.chat.dao.MatrixRoomDAO;
 import io.meeds.chat.entity.RoomStatus;
 import io.meeds.chat.model.Room;
 import io.meeds.chat.entity.RoomEntity;
+import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -111,28 +112,40 @@ public class MatrixRoomStorage {
     return roomEntities.stream().map(MatrixRoomStorage::toRoomModel).toList();
   }
 
-  /**
-   * @return the id of every recorded room, as stored: the complete id of a
-   *         direct message, the id without its server part for a space room
-   *         created before room version 12, the whole id for a room version 12
-   *         room
-   */
-  public List<String> getAllRoomIds() {
-    return matrixRoomDAO.findAllRoomIds();
-  }
-
   public void removeMatrixRoom(String roomId) {
     RoomEntity roomEntity = matrixRoomDAO.findByRoomId(roomId);
     matrixRoomDAO.delete(roomEntity);
   }
 
+  /**
+   * @param roomId a room id
+   * @param includeDisabled whether a disabled room is returned too
+   * @return the room, or null
+   */
   public Room getById(String roomId, boolean includeDisabled) {
-    RoomEntity roomEntity = matrixRoomDAO.findByRoomIdStartsWith(roomId);
-    if (roomEntity != null && (roomEntity.getStatus().equals(RoomStatus.ENABLED)
-        || (includeDisabled && roomEntity.getStatus().equals(RoomStatus.DISABLED)))) {
-      return toRoomModel(roomEntity);
-    }
-    return null;
+    String storedRoomId = MatrixRoomIdUtils.toStoredRoomId(roomId);
+    return findEntities(roomId).stream()
+                               .filter(entity -> storedRoomId.equals(MatrixRoomIdUtils.toStoredRoomId(entity.getRoomId())))
+                               .filter(entity -> entity.getStatus() == RoomStatus.ENABLED
+                                   || (includeDisabled && entity.getStatus() == RoomStatus.DISABLED))
+                               .findFirst()
+                               .map(MatrixRoomStorage::toRoomModel)
+                               .orElse(null);
+  }
+
+  /**
+   * @param roomId a room id
+   * @return whether a room is recorded with this id, whatever its status
+   */
+  public boolean isRecorded(String roomId) {
+    // the database compares the ids, as it does for findByRoomId, which expects one
+    // room at most
+    return !findEntities(roomId).isEmpty();
+  }
+
+  private List<RoomEntity> findEntities(String roomId) {
+    String storedRoomId = MatrixRoomIdUtils.toStoredRoomId(roomId);
+    return matrixRoomDAO.findByEitherRoomId(storedRoomId, MatrixRoomIdUtils.toFullRoomId(storedRoomId));
   }
 
   /**

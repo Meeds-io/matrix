@@ -20,17 +20,13 @@ package io.meeds.chat.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.IncorrectResultSizeDataAccessException;
 
 import io.meeds.chat.model.Room;
 import io.meeds.chat.service.MatrixService;
@@ -45,15 +41,6 @@ class ChatRoomSpaceScopeResolverTest {
 
   @InjectMocks
   private ChatRoomSpaceScopeResolver resolver;
-
-  @BeforeEach
-  void setUp() {
-    // MatrixService#extractRoomId strips the deployment's server name only
-    lenient().when(matrixService.extractRoomId(anyString())).thenAnswer(invocation -> {
-      String id = invocation.getArgument(0);
-      return id.startsWith("!") && id.endsWith(SERVER) ? id.substring(0, id.indexOf(':')) : id;
-    });
-  }
 
   @Test
   void name() {
@@ -88,17 +75,9 @@ class ChatRoomSpaceScopeResolverTest {
     assertNull(resolver.spaceOf(null));
   }
 
-  /** The lookup matches a prefix: a room found for "!a" whose id is "!abc" is another room. */
   @Test
-  void roomFoundByPrefixOnlyAnswersNoSpace() {
-    when(matrixService.getById("!a")).thenReturn(room("!abc", 7L));
-
-    assertNull(resolver.spaceOf("!a"));
-  }
-
-  @Test
-  void ambiguousPrefixAnswersNoSpaceWithoutThrowing() {
-    when(matrixService.getById("!ab")).thenThrow(new IncorrectResultSizeDataAccessException(1, 2));
+  void failingLookupAnswersNoSpaceWithoutThrowing() {
+    when(matrixService.getById("!ab")).thenThrow(new IllegalStateException("unreadable"));
 
     assertNull(resolver.spaceOf("!ab"));
   }
