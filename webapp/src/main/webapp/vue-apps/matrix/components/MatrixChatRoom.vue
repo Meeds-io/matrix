@@ -184,9 +184,10 @@ export default {
   },
   methods: {
     getUserStatus() {
-      return this.$userStateService.getUserStatus(this.room.dmMemberId).then(data => {
-        this.room.presence = data?.status;
-      });
+      // the service logs a failed read: the row keeps the presence it has
+      return this.$matrixService.getUserPresence(this.room.dmMemberId).then(status => {
+        this.room.presence = status;
+      }).catch(() => null);
     },
     openRoom() {
       if (this.selectMode) {
