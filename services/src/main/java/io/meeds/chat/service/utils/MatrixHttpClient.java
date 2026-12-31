@@ -60,6 +60,12 @@ public class MatrixHttpClient {
 
   private static final Log    LOG                   = ExoLogger.getLogger(MatrixHttpClient.class.toString());
 
+  /** Bound of the deactivation of an account. */
+  private static final Duration    DEACTIVATION_TIMEOUT                 = Duration.ofSeconds(10);
+
+  /** Matrix error code of an answer about something the server doesn't have. */
+  private static final String      NOT_FOUND_ERROR_CODE                 = "M_NOT_FOUND";
+
   /** Bound of the read of a room's create event made before its power levels are updated. */
   private static final Duration    CREATE_EVENT_READ_TIMEOUT            = Duration.ofSeconds(10);
 
@@ -335,6 +341,17 @@ public class MatrixHttpClient {
    * @return String : access token for the authenticated user
    */
   public String authenticateUser(String userName, String password) throws JsonException, IOException, InterruptedException {
+    return authenticateUser(userName, password, null);
+  }
+
+  /**
+   * Authenticates a user like {@link #authenticateUser(String, String)}. With a
+   * timeout, the call lasts no longer: a login the server limits isn't tried
+   * again.
+   */
+  private String authenticateUser(String userName, String password, Duration timeout) throws JsonException,
+                                                                                      IOException,
+                                                                                      InterruptedException {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
@@ -351,12 +368,13 @@ public class MatrixHttpClient {
 
         """.formatted(userName, password);
     try {
-      HttpResponse<String> response = sendHttpPostRequest(url, "", payload);
+      HttpResponse<String> response = timeout == null ? sendHttpPostRequest(url, "", payload)
+                                                      : sendBoundedPostRequest(url, "", payload, timeout);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
         JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
         return jsonGenerator.createJsonObjectFromString(response.body()).getElement("access_token").getStringValue();
       } else {
-        if (response.statusCode() == 429) {
+        if (response.statusCode() == 429 && timeout == null) {
           long sleepInMs = new JsonGeneratorImpl().createJsonObjectFromString(response.body())
                                                   .getElement("retry_after_ms")
                                                   .getLongValue();
@@ -618,6 +636,30 @@ public class MatrixHttpClient {
                                 String token,
                                 boolean isEnableUserOperation,
                                 boolean isUserEnabled) {
+    return saveUserAccount(user, matrixUserId, isNew, token, isEnableUserOperation, isUserEnabled, null);
+  }
+
+  /**
+   * Creates the account of a user, each call to the server lasting no longer
+   * than {@code timeout}. A first login that fails doesn't undo the creation.
+   *
+   * @param user the user
+   * @param matrixUserId the corresponding matrix ID
+   * @param token the access token
+   * @param timeout the timeout of the creation, and of the first login
+   * @return the user Matrix ID
+   */
+  public String createUserAccount(Identity user, String matrixUserId, String token, Duration timeout) {
+    return saveUserAccount(user, matrixUserId, true, token, false, true, timeout);
+  }
+
+  private String saveUserAccount(Identity user,
+                                 String matrixUserId,
+                                 boolean isNew,
+                                 String token,
+                                 boolean isEnableUserOperation,
+                                 boolean isUserEnabled,
+                                 Duration timeout) {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
@@ -676,24 +718,51 @@ public class MatrixHttpClient {
           """.formatted(user.getProfile().getFullName(), user.getProfile().getEmail());
     }
     try {
-      HttpResponse<String> response = sendHttpPutRequest(url, token, payload);
+      HttpResponse<String> response = timeout == null ? sendHttpPutRequest(url, token, payload)
+                                                      : sendBoundedPutRequest(url, token, payload, timeout);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
         JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
         JsonValue userAccount = jsonGenerator.createJsonObjectFromString(response.body());
         String fullMatrixID = userAccount.getElement("name").getStringValue();
         // If the user is a new user, we need to authenticate him
         if (isNew) {
-          authenticateUser(matrixUserId, password);
-          LOG.info("User {} authenticated successfully", user.getRemoteId());
+          logInNewUser(user, matrixUserId, password, timeout);
         }
         return fullMatrixID.contains(":") ? fullMatrixID.substring(1, fullMatrixID.indexOf(":")) : fullMatrixID;
       } else {
         throw new RuntimeException("Error creating a user account, Matrix server returned HTTP %s error %s".formatted(response.statusCode(),
                                                                                                                       response.body()));
       }
+    } catch (InterruptedException e) {
+      // without a timeout, the caller goes on with the next user
+      if (timeout != null) {
+        Thread.currentThread().interrupt();
+      }
+      throw new RuntimeException("Could not create a user account on Matrix", e);
     } catch (Exception e) {
       throw new RuntimeException("Could not create a user account on Matrix", e);
     }
+  }
+
+  /**
+   * Logs a user in for the first time, once the account is created. A login the
+   * server refuses is logged and leaves the account created. With a timeout, so
+   * does one that fails or isn't answered in time.
+   */
+  private void logInNewUser(Identity user, String matrixUserId, String password, Duration timeout) throws JsonException,
+                                                                                                   IOException,
+                                                                                                   InterruptedException {
+    try {
+      if (StringUtils.isNotBlank(authenticateUser(matrixUserId, password, timeout))) {
+        LOG.info("User {} authenticated successfully", user.getRemoteId());
+        return;
+      }
+    } catch (JsonException | IOException | RuntimeException e) {
+      if (timeout == null) {
+        throw e;
+      }
+    }
+    LOG.error("The first login of the user {} failed, the chat account is created", user.getRemoteId());
   }
 
   private String hmacUserProperties(String nonce, String userName, String password, boolean isAdmin) {
@@ -722,11 +791,22 @@ public class MatrixHttpClient {
     }
   }
 
-  public String disableAccount(String userName, boolean eraseData, String token) {
+  /**
+   * Deactivates an account of the Matrix server, without erasing its data. An
+   * account the server doesn't have counts as deactivated.
+   *
+   * @param userMatrixId the full id of the account
+   * @param eraseData not used, the data of the account is kept
+   * @param token the access token of the administrator
+   * @return true when the account is deactivated or unknown to the server, false
+   *         when the server refused or didn't answer
+   */
+  public boolean disableAccount(String userMatrixId, boolean eraseData, String token) {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
-    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_synapse/admin/v1/deactivate/" + userName;
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_synapse/admin/v1/deactivate/"
+        + URLEncoder.encode(userMatrixId, StandardCharsets.UTF_8);
     String payload = """
         {
           "erase": %s
@@ -734,20 +814,33 @@ public class MatrixHttpClient {
         """.formatted(Boolean.FALSE.toString()); // erase or not the user data on Matrix, currently : Not erase
 
     try {
-      HttpResponse<String> response = sendHttpPostRequest(url, token, payload);
+      HttpResponse<String> response = sendBoundedPostRequest(url, token, payload, DEACTIVATION_TIMEOUT);
       if (response.statusCode() >= 200 && response.statusCode() < 300) {
-        JsonGeneratorImpl jsonGenerator = new JsonGeneratorImpl();
-        JsonValue jsonResponse = jsonGenerator.createJsonObjectFromString(response.body());
-        return jsonResponse.getElement("id_server_unbind_result").getStringValue();
-      } else {
-        LOG.error("Error deactivating user, Matrix server returned HTTP {} error {}",
-                  String.valueOf(response.statusCode()),
-                  response.body());
-        return null;
+        return true;
+      } else if (response.statusCode() == 404 && isNotFoundError(response.body())) {
+        LOG.info("The Matrix server has no account {}, there is nothing to deactivate", userMatrixId);
+        return true;
       }
+      // the caller reports the failure, this line keeps what the server answered
+      LOG.warn("Error deactivating the account {}, Matrix server returned HTTP {} error {}",
+               userMatrixId,
+               String.valueOf(response.statusCode()),
+               response.body());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Could not deactivate the account {} on Matrix", userMatrixId, e);
     } catch (Exception e) {
-      LOG.error("Could not deactivate the user on Matrix", e);
-      return null;
+      LOG.warn("Could not deactivate the account {} on Matrix", userMatrixId, e);
+    }
+    return false;
+  }
+
+  private boolean isNotFoundError(String body) {
+    try {
+      return NOT_FOUND_ERROR_CODE.equals(new JSONObject(body).optString("errcode"));
+    } catch (JSONException _) {
+      // not an answer of the Matrix server
+      return false;
     }
   }
 

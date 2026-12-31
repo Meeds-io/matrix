@@ -75,8 +75,10 @@ import org.exoplatform.services.organization.Membership;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.Query;
 import org.exoplatform.services.organization.User;
+import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.identity.model.Profile;
+import org.exoplatform.social.core.identity.provider.OrganizationIdentityProvider;
 import org.exoplatform.social.core.identity.provider.SpaceIdentityProvider;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.model.Space;
@@ -96,6 +98,8 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static io.meeds.chat.service.utils.MatrixConstants.*;
 import static org.apache.commons.lang3.StringUtils.isNumeric;
@@ -136,6 +140,12 @@ public class MatrixService {
    */
   @Getter
   private volatile boolean               serviceAvailable;
+
+  /** How long, in seconds, the calls of one attempt to connect may last before the wait for them ends. */
+  private static final int               CONNECTION_ATTEMPT_TIME   = 30;
+
+  /** Open once the attempts to connect to the chat server are over. */
+  private final CountDownLatch           connectionAttempts        = new CountDownLatch(1);
 
   private volatile String                matrixAccessToken;
 
@@ -179,7 +189,28 @@ public class MatrixService {
    */
   @PostConstruct
   public void init() {
-    AsyncTaskUtils.runAsync("Matrix connection init Thread", this::connectToMatrixServer);
+    AsyncTaskUtils.runAsync("Matrix connection init Thread", () -> {
+      try {
+        connectToMatrixServer();
+      } finally {
+        connectionAttempts.countDown();
+      }
+    });
+  }
+
+  /**
+   * Waits until the attempts to connect to the chat server, made when the
+   * platform starts, are over, whether they succeeded or not
+   * ({@code isServiceAvailable()} tells it). The wait ends in any case after the
+   * time the configured attempts may take.
+   *
+   * @throws InterruptedException when the wait is interrupted
+   */
+  public void waitForConnectionAttempts() throws InterruptedException {
+    long timeout = (long) getConnectionRetryAttempts() * (getConnectionRetryDelay() + CONNECTION_ATTEMPT_TIME);
+    if (!connectionAttempts.await(timeout, TimeUnit.SECONDS)) {
+      LOG.warn("The connection to the Matrix server is not over after {}s", timeout);
+    }
   }
 
   private void connectToMatrixServer() {
@@ -565,20 +596,34 @@ public class MatrixService {
                                 boolean isEnableUserOperation,
                                 boolean isUserEnabled) throws JsonException, IOException, InterruptedException {
 
-    String matrixUserId = user.getRemoteId();
-    if (isNumeric(user.getRemoteId())) {
-      String prefix =
-                    StringUtils.isNotBlank(PropertyManager.getProperty(MATRIX_USERNAME_PREFIX)) ? PropertyManager.getProperty(MATRIX_USERNAME_PREFIX)
-                                                                                                : "u";
-      matrixUserId = prefix + user.getRemoteId();
-    }
-    matrixUserId = cleanMatrixUsername(matrixUserId);
+    String matrixUserId = deriveMatrixUserName(user.getRemoteId());
     String matrixId = matrixHttpClient.saveUserAccount(user,
                                                        matrixUserId,
                                                        isNew,
                                                        this.getMatrixAccessToken(),
                                                        isEnableUserOperation,
                                                        isUserEnabled);
+    return recordMatrixId(user, matrixId);
+  }
+
+  /**
+   * Creates the chat account of a user, like
+   * {@link #saveUserAccount(Identity, boolean)}, each call to the chat server
+   * lasting no longer than {@code timeout}.
+   *
+   * @param user the user identity
+   * @param timeout the timeout of each call
+   * @return the matrix user ID
+   */
+  public String createUserAccount(Identity user, Duration timeout) throws JsonException, IOException, InterruptedException {
+    return recordMatrixId(user,
+                          matrixHttpClient.createUserAccount(user,
+                                                             deriveMatrixUserName(user.getRemoteId()),
+                                                             this.getMatrixAccessToken(),
+                                                             timeout));
+  }
+
+  private String recordMatrixId(Identity user, String matrixId) {
     Identity userIdentity = identityManager.getOrCreateUserIdentity(user.getRemoteId());
     Profile userProfile = userIdentity.getProfile();
     if (StringUtils.isNotBlank(matrixId) && (userProfile.getProperty(USER_MATRIX_ID) == null
@@ -618,8 +663,70 @@ public class MatrixService {
     }
   }
 
-  public void disableAccount(String matrixUsername) throws JsonException, IOException, InterruptedException {
-    matrixHttpClient.disableAccount(matrixUsername, false, this.getMatrixAccessToken());
+  /**
+   * Deactivates an account of the Matrix server.
+   *
+   * @param matrixUsername the full id of the account
+   * @return true when the account is deactivated or unknown to the server, false
+   *         when the server refused or didn't answer
+   */
+  public boolean disableAccount(String matrixUsername) throws JsonException, IOException, InterruptedException {
+    return matrixHttpClient.disableAccount(matrixUsername, false, this.getMatrixAccessToken());
+  }
+
+  /**
+   * Finds the chat account to close when a user is deleted or disabled: the one
+   * recorded on the user's profile, when its id is the one derived from the user
+   * name. A deleted user's identity is read as it is, it is not restored.
+   *
+   * @param userName the user name, of a deleted user too
+   * @return the full id of the account, null when the user has no chat account,
+   *         when the recorded id is not the derived one or when it is the
+   *         account of the chat administrator
+   */
+  public String findAccountToClose(String userName) {
+    String adminUserName = PropertyManager.getProperty(MATRIX_ADMIN_USERNAME);
+    if (StringUtils.equals(userName, adminUserName)) {
+      return null;
+    }
+    Identity identity = identityStorage.findIdentity(OrganizationIdentityProvider.NAME, userName);
+    if (identity == null) {
+      return null;
+    }
+    String matrixId = (String) identityManager.getProfile(identity).getProperty(USER_MATRIX_ID);
+    if (StringUtils.isBlank(matrixId)) {
+      return null;
+    }
+    String account = getUserFullMatrixID(matrixId);
+    if (!account.equalsIgnoreCase(getUserFullMatrixID(deriveMatrixUserName(userName)))) {
+      LOG.warn("The chat account recorded for the user {} is kept: its id is not the one derived from the user name",
+               userName);
+      return null;
+    }
+    boolean administratorAccount = StringUtils.isNotBlank(adminUserName)
+        && account.equalsIgnoreCase(getUserFullMatrixID(cleanMatrixUsername(adminUserName)));
+    return administratorAccount ? null : account;
+  }
+
+  /**
+   * Closes the chat account of a user who is deleted or disabled. Nothing is
+   * done for a user with no chat account to close (see
+   * {@link #findAccountToClose(String)}), nor when the same name, with or
+   * without the prefix of the numeric names, is an enabled user's.
+   *
+   * @param userName the user name, of a deleted user too
+   * @return false when the chat server didn't confirm the closing
+   */
+  public boolean closeUserAccount(String userName) throws Exception { // NOSONAR
+    String account = findAccountToClose(userName);
+    if (account == null) {
+      return true;
+    }
+    if (isNameWithOrWithoutPrefixEnabled(userName)) {
+      LOG.warn("The chat account of the user {} is kept: its id is an enabled user's", userName);
+      return true;
+    }
+    return isServiceAvailable() && disableAccount(account);
   }
 
   public boolean updateRoomDescription(String roomId,
@@ -1297,6 +1404,44 @@ public class MatrixService {
   }
 
   /**
+   * Gives the id of the chat account derived from a user name: a numeric name is
+   * prefixed, then the name is made compatible with the chat server.
+   *
+   * @param userName the user name
+   * @return the account id, without the server name
+   */
+  public String deriveMatrixUserName(String userName) {
+    return cleanMatrixUsername(isNumeric(userName) ? getNumericUserNamePrefix() + userName : userName);
+  }
+
+  private String getNumericUserNamePrefix() {
+    String prefix = PropertyManager.getProperty(MATRIX_USERNAME_PREFIX);
+    return StringUtils.isNotBlank(prefix) ? prefix : "u";
+  }
+
+  /**
+   * Tells whether the name with, or without, the numeric prefix is an enabled
+   * user's.
+   *
+   * @param userName the user name
+   * @return true when that other name is an enabled user's, false for a name that
+   *         isn't numeric, with or without the prefix
+   */
+  public boolean isNameWithOrWithoutPrefixEnabled(String userName) throws Exception { // NOSONAR
+    String prefix = getNumericUserNamePrefix();
+    String lookedUpName;
+    if (isNumeric(userName)) {
+      lookedUpName = prefix + userName;
+    } else if (StringUtils.startsWithIgnoreCase(userName, prefix) && isNumeric(userName.substring(prefix.length()))) {
+      lookedUpName = userName.substring(prefix.length());
+    } else {
+      return false;
+    }
+    User user = organizationService.getUserHandler().findUserByName(lookedUpName, UserStatus.ANY);
+    return user != null && user.isEnabled();
+  }
+
+  /**
    * Cleans the username to be compatible with the usernames on Matrix server
    *
    * @param userName the user identifier
@@ -1320,6 +1465,18 @@ public class MatrixService {
     String[] restrictedGroups = getRestrictedGroups();
     return restrictedGroups.length == 0 || isUserMemberOfGroups(userName, restrictedGroups)
         || accountKindService.computeAccountKind(userName) != null;
+  }
+
+  /**
+   * Tells whether a user has a chat account, or gets one once the chat server is
+   * available: the chat is turned on and the user may have an account.
+   *
+   * @param userName the user name
+   * @return true when a chat account is recorded for the user or would be created
+   * @throws Exception when the user's memberships cannot be read
+   */
+  public boolean hasOrMayGetChatAccount(String userName) throws Exception { // NOSONAR
+    return StringUtils.isNotBlank(getMatrixIdForUser(userName)) || (isChatFeatureEnabled() && isChatUser(userName));
   }
 
   /**

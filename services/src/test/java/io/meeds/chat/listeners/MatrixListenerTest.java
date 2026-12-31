@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.util.Objects;
+
 import static io.meeds.chat.service.utils.MatrixConstants.MATRIX_RESTRICTED_USERS_GROUP;
 import static io.meeds.chat.service.utils.MatrixConstants.USER_MATRIX_ID;
 import static org.mockito.ArgumentMatchers.*;
@@ -34,7 +36,14 @@ class MatrixListenerTest extends MatrixBaseTest {
            .saveUserAccount(any(), anyString(), eq(false), anyString(), eq(false), eq(true));
     // Check disabling user
     Mockito.clearInvocations(agentPusherService);
+    Profile raulProfile = identityManager.getOrCreateUserIdentity("raul").getProfile();
+    Object raulMatrixId = raulProfile.getProperty(USER_MATRIX_ID);
+    // the server records an account by its id without the server name
+    raulProfile.getProperties().put(USER_MATRIX_ID, "raul");
+    identityManager.updateProfile(raulProfile);
     organizationService.getUserHandler().setEnabled("raul", false, true);
+    raulProfile.getProperties().put(USER_MATRIX_ID, Objects.toString(raulMatrixId, ""));
+    identityManager.updateProfile(raulProfile);
     Mockito.verify(matrixHttpClient, Mockito.times(1)).disableAccount(anyString(), anyBoolean(), anyString());
     Mockito.verify(agentPusherService, Mockito.never()).enqueueIfDesired(anyString());
 
