@@ -45,10 +45,13 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import static io.meeds.chat.service.utils.HTTPHelper.*;
 import static io.meeds.chat.service.utils.MatrixConstants.*;
@@ -170,6 +173,40 @@ public class MatrixHttpClient {
    * @throws InterruptedException when the wait or a request is interrupted
    */
   public String getAccessToken(String userJWTToken, Duration timeout) throws IOException, InterruptedException {
+    HttpResponse<String> response = sendLoginRequest(userJWTToken, timeout);
+    if (response.statusCode() == 429) {
+      Duration wait = getRateLimitWait(response);
+      Thread.sleep(wait.compareTo(MAX_RATE_LIMIT_WAIT) < 0 ? wait : MAX_RATE_LIMIT_WAIT);
+      response = sendLoginRequest(userJWTToken, timeout);
+    }
+    return readAccessToken(response);
+  }
+
+  /**
+   * Logs in with a JWT like {@link #getAccessToken(String, Duration)}, before a
+   * deadline: a request takes at most the time left, and a 429 answer is waited
+   * for once, when the wait it asks for ends before the deadline.
+   *
+   * @param userJWTToken the JWT of the account to log in
+   * @param deadline the time at which the login has ended
+   * @return the access token
+   * @throws IOException when a request fails, or at the deadline
+   * @throws InterruptedException when the wait or a request is interrupted
+   */
+  public String getAccessToken(String userJWTToken, Instant deadline) throws IOException, InterruptedException {
+    HttpResponse<String> response = sendLoginRequest(userJWTToken, timeLeft(deadline));
+    if (response.statusCode() == 429) {
+      Duration wait = getRateLimitWait(response);
+      if (wait.compareTo(timeLeft(deadline)) < 0) {
+        Thread.sleep(wait);
+        response = sendLoginRequest(userJWTToken, timeLeft(deadline));
+      }
+    }
+    return readAccessToken(response);
+  }
+
+  private static HttpResponse<String> sendLoginRequest(String userJWTToken, Duration timeout) throws IOException,
+                                                                                              InterruptedException {
     if (StringUtils.isBlank(PropertyManager.getProperty(MATRIX_SERVER_URL))) {
       throw new IllegalArgumentException(MATRIX_SERVER_URL_IS_REQUIRED);
     }
@@ -178,16 +215,41 @@ public class MatrixHttpClient {
     }
     String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + "/_matrix/client/r0/login";
     String payload = new JSONObject().put("type", "org.matrix.login.jwt").put("token", userJWTToken).toString();
-    HttpResponse<String> response = sendBoundedPostRequest(url, "", payload, timeout);
-    if (response.statusCode() == 429) {
-      long retryAfterMs = new JSONObject(response.body()).optLong("retry_after_ms", MAX_RATE_LIMIT_WAIT.toMillis());
-      Thread.sleep(Math.max(0, Math.min(retryAfterMs, MAX_RATE_LIMIT_WAIT.toMillis())));
-      response = sendBoundedPostRequest(url, "", payload, timeout);
-    }
+    return sendBoundedPostRequest(url, "", payload, timeout);
+  }
+
+  private static Duration getRateLimitWait(HttpResponse<String> response) {
+    long retryAfterMs = readJson(response, json -> json.optLong("retry_after_ms", MAX_RATE_LIMIT_WAIT.toMillis()));
+    return Duration.ofMillis(Math.max(0, retryAfterMs));
+  }
+
+  private static String readAccessToken(HttpResponse<String> response) {
     if (response.statusCode() < 200 || response.statusCode() >= 300) {
       throw new MatrixException("Could not log in on Matrix with a JWT, Matrix server returned HTTP " + response.statusCode());
     }
-    return new JSONObject(response.body()).getString("access_token");
+    return readJson(response, json -> json.getString("access_token"));
+  }
+
+  /**
+   * Reads the JSON answer of the server.
+   *
+   * @throws MatrixException when the answer isn't the expected JSON, as one
+   *           written by a proxy
+   */
+  private static <T> T readJson(HttpResponse<String> response, Function<JSONObject, T> reader) {
+    try {
+      return reader.apply(new JSONObject(response.body()));
+    } catch (JSONException e) {
+      throw new MatrixException("Unexpected body in an answer of the Matrix server, HTTP " + response.statusCode(), e);
+    }
+  }
+
+  private static Duration timeLeft(Instant deadline) throws HttpTimeoutException {
+    Duration timeLeft = Duration.between(Instant.now(), deadline);
+    if (!timeLeft.isPositive()) {
+      throw new HttpTimeoutException("The Matrix server did not answer in time");
+    }
+    return timeLeft;
   }
 
   /**
@@ -488,6 +550,45 @@ public class MatrixHttpClient {
     HttpResponse<String> response = sendHttpPostRequest(url, accessToken, payload.toString());
     checkClientApiResponse(response, "creating a direct messaging room");
     return new JSONObject(response.body()).getString("room_id");
+  }
+
+  /**
+   * Lists the membership of every user a room holds one for, read as the account
+   * owning the access token.
+   *
+   * @param roomId the room id, complete or without this server's name
+   * @param accessToken the account's access token
+   * @param deadline the time at which the request has ended
+   * @return the membership ({@code join}, {@code invite}, {@code leave}...) by
+   *         Matrix user id, empty when the account may not read the members or
+   *         the server does not know the room
+   * @throws MatrixUnauthorizedException when the token is rejected
+   * @throws MatrixException when Synapse answers another error, or no JSON
+   * @throws IOException when the request fails, or at the deadline
+   * @throws InterruptedException when the request is interrupted
+   */
+  public Map<String, String> getRoomMemberships(String roomId,
+                                                String accessToken,
+                                                Instant deadline) throws IOException, InterruptedException {
+    String url = PropertyManager.getProperty(MATRIX_SERVER_URL) + ROOMS_API_PATH
+        + URLEncoder.encode(MatrixRoomIdUtils.toFullRoomId(roomId), StandardCharsets.UTF_8) + "/members";
+    HttpResponse<String> response = sendBoundedGetRequest(url, accessToken, timeLeft(deadline));
+    if (response.statusCode() == 403 || response.statusCode() == 404) {
+      return new HashMap<>();
+    }
+    checkClientApiResponse(response, "listing the members of a room");
+    return readJson(response, MatrixHttpClient::readMemberships);
+  }
+
+  private static Map<String, String> readMemberships(JSONObject members) {
+    Map<String, String> memberships = new HashMap<>();
+    JSONArray events = members.getJSONArray("chunk");
+    for (int i = 0; i < events.length(); i++) {
+      JSONObject event = events.getJSONObject(i);
+      JSONObject content = event.optJSONObject("content");
+      memberships.put(event.optString("state_key"), content == null ? "" : content.optString("membership"));
+    }
+    return memberships;
   }
 
   /**

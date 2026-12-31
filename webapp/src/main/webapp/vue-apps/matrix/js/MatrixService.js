@@ -27,6 +27,8 @@ const EVENTS_NOT_FOUND_KEY = 'matrix-events-not-found';
 const EVENTS_NOT_FOUND_MAX = 2000;
 const EVENTS_NOT_FOUND_SEPARATOR = '|';
 const ROOM_BY_ID_ERROR = 'Get Room by Room Id : the request failed';
+const DM_ROOM_RECORD_TRIES = 3;
+const DM_ROOM_RECORD_RETRY_DELAY = 2000;
 const PUSH_APP_ID = 'exo.matrix.app';
 const PUSH_APP_DISPLAY_NAME = 'Meeds application';
 
@@ -782,15 +784,7 @@ export function getDMRoom(firstParticipant, secondParticipant, serverName, first
             'firstParticipant': firstParticipant,
             'secondParticipant': secondParticipant
           };
-          return fetch('/matrix/rest/matrix', {
-            credentials: 'include',
-            method: 'POST',
-            headers: {
-              Accept: 'application/json',
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(payload)
-          }).then(createdRoom => {
+          return recordDMRoom(payload).then(createdRoom => {
             if (!createdRoom?.ok) {
               throw new Error('Response code indicates a server error', resp);
             } else {
@@ -812,11 +806,37 @@ export function getDMRoom(firstParticipant, secondParticipant, serverName, first
   });
 }
 
+// Records the room just created on the chat server. A 503 says that the chat
+// server could not be asked about it: the same room is sent again, 3 times in all.
+function recordDMRoom(payload, triesLeft = DM_ROOM_RECORD_TRIES) {
+  return fetch('/matrix/rest/matrix', {
+    credentials: 'include',
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload)
+  }).then(resp => {
+    if (resp?.status === 503 && triesLeft > 1) {
+      return new Promise(resolve => window.setTimeout(resolve, DM_ROOM_RECORD_RETRY_DELAY))
+        .then(() => recordDMRoom(payload, triesLeft - 1));
+    }
+    return resp;
+  });
+}
+
 export function openDMRoom(firstParticipant, secondParticipant, matrixServerName, firstUserMatrixId, secondUserMatrixId) {
   getDMRoom(firstParticipant, secondParticipant, matrixServerName, firstUserMatrixId, secondUserMatrixId).then(data => {
     document.dispatchEvent(new CustomEvent(chatConstants.ACTION_OPEN_CHAT_ROOM, { detail: {room: data} }));
   }).catch(e => {
     console.log(e);
+    document.dispatchEvent(new CustomEvent('alert-message', {
+      detail: {
+        alertType: 'error',
+        alertMessage: exoi18n.i18n.t('matrix.room.open.error'),
+      },
+    }));
   });
 }
 

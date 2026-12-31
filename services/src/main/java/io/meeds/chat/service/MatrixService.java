@@ -38,6 +38,7 @@ import io.meeds.chat.service.utils.AsyncTaskUtils;
 import io.meeds.chat.service.utils.MatrixHttpClient;
 import io.meeds.chat.service.utils.MatrixRoomIdUtils;
 import io.meeds.chat.service.utils.MatrixException;
+import io.meeds.chat.service.utils.MatrixSignIn;
 import io.meeds.chat.service.utils.MatrixUnauthorizedException;
 import io.meeds.chat.service.utils.MatrixUserCall;
 import io.meeds.chat.storage.MatrixRoomStorage;
@@ -110,6 +111,15 @@ public class MatrixService {
   private static final Log               LOG                       = ExoLogger.getLogger(MatrixService.class);
 
   public static final String             CHAT_APPLICATION_ID       = "chat";
+
+  /**
+   * The time the chat server has for the whole check of a room to record: the
+   * sign-in of the user and its wait when the sign-ins are limited, the reading
+   * of the members, and both again when the access token is no longer valid.
+   */
+  private static final Duration          ROOM_CHECK_TIMEOUT        = Duration.ofSeconds(10);
+
+  private static final String            NOT_THE_ROOM_OF_THE_TWO   = "The room is not a direct messaging room of these two users";
 
   @Autowired
   private MatrixRoomStorage              matrixRoomStorage;
@@ -834,7 +844,8 @@ public class MatrixService {
    * @param directMessagingRoom the Object representation of a one to one room
    * @return the created Room
    * @throws ObjectAlreadyExistsException in case a room between the same users is
-   *           already created
+   *           already created, or this room is already recorded
+   *           ({@link #isRoomIdInUse(String)})
    */
   public Room createDirectMessagingRoom(Room directMessagingRoom) throws ObjectAlreadyExistsException {
     String firstParticipant = directMessagingRoom.getFirstParticipant();
@@ -846,15 +857,72 @@ public class MatrixService {
         || identityManager.getOrCreateUserIdentity(directMessagingRoom.getSecondParticipant()) == null) {
       throw new IllegalArgumentException("The ids of the room participants should be valid user identity ids");
     }
-    Room matrixRoom = matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant);
-    if (matrixRoom == null) {
-      return matrixRoomStorage.saveDirectMessagingRoom(directMessagingRoom.getFirstParticipant(),
-                                                       directMessagingRoom.getSecondParticipant(),
-                                                       directMessagingRoom.getRoomId());
-    } else {
+    if (isRoomIdInUse(directMessagingRoom.getRoomId())) {
+      throw new ObjectAlreadyExistsException("This room id is already in use");
+    }
+    checkPairNotRecorded(directMessagingRoom);
+    return matrixRoomStorage.saveDirectMessagingRoom(firstParticipant, secondParticipant, directMessagingRoom.getRoomId());
+  }
+
+  private void checkPairNotRecorded(Room directMessagingRoom) throws ObjectAlreadyExistsException {
+    String firstParticipant = directMessagingRoom.getFirstParticipant();
+    String secondParticipant = directMessagingRoom.getSecondParticipant();
+    if (matrixRoomStorage.getDirectMessagingRoom(firstParticipant, secondParticipant) != null) {
       throw new ObjectAlreadyExistsException("A direct messaging room is already created for the users %s and %s".formatted(firstParticipant,
                                                                                                                             secondParticipant));
     }
+  }
+
+  /**
+   * Records the direct messaging room of two users for one of them, once the
+   * chat server shows, read as that user, a room they are joined to, the other
+   * one is joined or invited to, and no one else is joined, invited or knocking.
+   * The calls to the chat server share one deadline: at worst, the caller waits 10
+   * seconds for them all.
+   *
+   * @param directMessagingRoom the room to record, with its two participants
+   * @param userName the participant who records it
+   * @return the recorded room
+   * @throws IllegalAccessException when the members of the room are not those
+   *           two, or one of them has no chat account
+   * @throws ObjectAlreadyExistsException when the room, or a room between the
+   *           two, is already recorded
+   * @throws Exception any failure to read the members on the chat server
+   */
+  public Room createDirectMessagingRoom(Room directMessagingRoom, String userName) throws Exception { // NOSONAR
+    String otherUserName = userName.equals(directMessagingRoom.getFirstParticipant()) ? directMessagingRoom.getSecondParticipant()
+                                                                                      : directMessagingRoom.getFirstParticipant();
+    String userMatrixId = getMatrixIdForUser(userName);
+    String otherMatrixId = identityManager.getOrCreateUserIdentity(otherUserName) == null ? null
+                                                                                          : getMatrixIdForUser(otherUserName);
+    if (StringUtils.isBlank(userMatrixId) || StringUtils.isBlank(otherMatrixId)) {
+      throw new IllegalAccessException(NOT_THE_ROOM_OF_THE_TWO);
+    }
+    // the pair is checked before the sign-in to the chat server and again before
+    // the save, the room id once the chat server has shown the members
+    checkPairNotRecorded(directMessagingRoom);
+    Instant deadline = Instant.now().plus(ROOM_CHECK_TIMEOUT);
+    Map<String, String> memberships = signInAndCall(userName,
+                                                    null,
+                                                    jwtToken -> matrixHttpClient.getAccessToken(jwtToken, deadline),
+                                                    accessToken -> matrixHttpClient.getRoomMemberships(directMessagingRoom.getRoomId(),
+                                                                                                       accessToken,
+                                                                                                       deadline));
+    if (!isRoomOfTheTwo(memberships, getUserFullMatrixID(userMatrixId), getUserFullMatrixID(otherMatrixId))) {
+      throw new IllegalAccessException(NOT_THE_ROOM_OF_THE_TWO);
+    }
+    return createDirectMessagingRoom(directMessagingRoom);
+  }
+
+  private static boolean isRoomOfTheTwo(Map<String, String> memberships, String userId, String otherUserId) {
+    String otherMembership = memberships.get(otherUserId);
+    return "join".equals(memberships.get(userId))
+        && ("join".equals(otherMembership) || "invite".equals(otherMembership))
+        && memberships.entrySet()
+                      .stream()
+                      .filter(member -> !member.getKey().equals(userId) && !member.getKey().equals(otherUserId))
+                      .noneMatch(member -> "join".equals(member.getValue()) || "invite".equals(member.getValue())
+                          || "knock".equals(member.getValue()));
   }
 
   /**
@@ -1846,24 +1914,23 @@ public class MatrixService {
    * @return the user's Matrix access token, or {@code null}
    */
   private String getUserAccessToken(String userName, boolean forceRefresh) throws JsonException, IOException, InterruptedException {
-    return getUserAccessToken(userName, null, forceRefresh, null);
+    return getUserAccessToken(userName, null, forceRefresh, matrixHttpClient::getAccessToken);
   }
 
   /**
    * Returns a Matrix access token for the given Meeds user like
-   * {@link #getUserAccessToken(String, boolean)}; a login it needs is bounded
-   * by {@code timeout}, unbounded when null.
+   * {@link #getUserAccessToken(String, boolean)}, with the given sign-in.
    *
    * @param userName the Meeds username
    * @param knownMatrixId the user's Matrix id, null to read it from the profile
    * @param forceRefresh whether to bypass the cache and mint a new token
-   * @param timeout the login request timeout, null for none
+   * @param signIn the sign-in to use when there is no cached token
    * @return the user's Matrix access token, or {@code null}
    */
   private String getUserAccessToken(String userName,
                                     String knownMatrixId,
                                     boolean forceRefresh,
-                                    Duration timeout) throws JsonException, IOException, InterruptedException {
+                                    MatrixSignIn signIn) throws JsonException, IOException, InterruptedException {
     if (!forceRefresh) {
       String cachedToken = userAccessTokensCache.get(userName);
       if (StringUtils.isNotBlank(cachedToken)) {
@@ -1876,8 +1943,7 @@ public class MatrixService {
     }
     String matrixLocalPart = extractUserId(matrixId);
     String jwtToken = getJWTSessionToken(matrixLocalPart);
-    String accessToken = timeout == null ? matrixHttpClient.getAccessToken(jwtToken)
-                                         : matrixHttpClient.getAccessToken(jwtToken, timeout);
+    String accessToken = signIn.getAccessToken(jwtToken);
     if (StringUtils.isNotBlank(accessToken)) {
       userAccessTokensCache.put(userName, accessToken);
     }
@@ -1924,7 +1990,7 @@ public class MatrixService {
    *
    * @param <T> the operation result type
    * @param userName the Meeds username acting
-   * @param timeout the login request timeout
+   * @param timeout the login request timeout, null for none
    * @param operation the operation to run with a valid access token
    * @return the operation result
    * @throws MatrixException when the user has no Matrix account
@@ -1943,7 +2009,7 @@ public class MatrixService {
    * @param <T> the operation result type
    * @param userName the Meeds username acting
    * @param matrixId the user's Matrix id, null to read it from the profile
-   * @param timeout the login request timeout
+   * @param timeout the login request timeout, null for none
    * @param operation the operation to run with a valid access token
    * @return the operation result
    * @throws MatrixException when the user has no Matrix account
@@ -1953,7 +2019,18 @@ public class MatrixService {
                                  String matrixId,
                                  Duration timeout,
                                  MatrixUserCall<T> operation) throws Exception { // NOSONAR
-    String accessToken = getUserAccessToken(userName, matrixId, false, timeout);
+    return signInAndCall(userName,
+                         matrixId,
+                         jwtToken -> timeout == null ? matrixHttpClient.getAccessToken(jwtToken)
+                                                     : matrixHttpClient.getAccessToken(jwtToken, timeout),
+                         operation);
+  }
+
+  private <T> T signInAndCall(String userName,
+                              String matrixId,
+                              MatrixSignIn signIn,
+                              MatrixUserCall<T> operation) throws Exception { // NOSONAR
+    String accessToken = getUserAccessToken(userName, matrixId, false, signIn);
     if (StringUtils.isBlank(accessToken)) {
       throw new MatrixException("User " + userName + " has no Matrix account");
     }
@@ -1961,7 +2038,7 @@ public class MatrixService {
       return operation.call(accessToken);
     } catch (MatrixUnauthorizedException unauthorized) {
       LOG.debug("Matrix access token for user {} is no longer valid, refreshing and retrying", userName);
-      String refreshedToken = getUserAccessToken(userName, matrixId, true, timeout);
+      String refreshedToken = getUserAccessToken(userName, matrixId, true, signIn);
       if (StringUtils.isBlank(refreshedToken)) {
         throw new MatrixException("User " + userName + " has no Matrix account");
       }

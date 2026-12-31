@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -35,6 +36,7 @@ import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,7 +58,7 @@ import io.meeds.chat.service.MatrixAgentPusherService;
 
 /**
  * Replays an exchange recorded between this client and a live Synapse 1.155.0
- * ({@code matrixdotorg/synapse:v1.155.0}, a fresh account, the server's
+ * ({@code matrixdotorg/synapse:v1.155.0}, fresh accounts, the server's
  * default push rules): each {@code *-request.json} under
  * {@code /synapse-1.155.0/} holds the bytes this client sent and Synapse
  * answered with a 200, each {@code *-response.json} the bytes Synapse
@@ -230,6 +232,22 @@ class MatrixHttpClientSynapseRecordingTest {
     Map<String, MatrixPushRule> rules = byKindAndId(matrixHttpClient.getPushRules(ACCESS_TOKEN, TIMEOUT));
     MANAGED_RULE_IDS.forEach(id -> assertFalse(rules.get(id).enabled(), id));
     assertTrue(rules.get("override/.m.rule.is_user_mention").enabled());
+  }
+
+  /**
+   * The members of a direct message, read by the user who created it: they are
+   * joined, the other one is invited, and a third one has left.
+   */
+  @Test
+  void getRoomMembershipsReadsTheAnswerOfSynapse() throws Exception {
+    HttpResponse<String> answer = answer(200, recorded("room-members-response.json"));
+    httpHelper.when(() -> HTTPHelper.sendBoundedGetRequest(eq("http://matrix:8008/_matrix/client/v3/rooms/%21ctnJpuxjwgwlMokzmv%3Amatrix.exo.com/members"),
+                                                           eq(ACCESS_TOKEN),
+                                                           any()))
+              .thenReturn(answer);
+
+    assertEquals(Map.of("@anna:matrix.exo.com", "join", "@bert:matrix.exo.com", "invite", "@carl:matrix.exo.com", "leave"),
+                 matrixHttpClient.getRoomMemberships("!ctnJpuxjwgwlMokzmv:matrix.exo.com", ACCESS_TOKEN, Instant.now().plus(TIMEOUT)));
   }
 
   private String sentPost(String url) {
